@@ -94,7 +94,7 @@ jobs:
 
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: v2.13.2
+          version: v2.15.0
 
       # Run from the toolchain setup-go installed above, which is the one
       # go.mod pins and the one the release is built with, so the standard
