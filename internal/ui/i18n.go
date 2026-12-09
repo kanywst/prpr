@@ -104,6 +104,7 @@ type Strings struct {
 	BrowserFailed   string
 	CopiedURL       string
 	ClipboardFailed string
+	IssueNoChecks   string
 
 	WarnFailed string // one %s: the scopes that could not be searched
 	WarnCapped string // %s: the scope, %d: how many it returned, %d: how many matched
@@ -121,6 +122,7 @@ type Strings struct {
 	HelpNextTab     string
 	HelpPrevTab     string
 	HelpOpen        string
+	HelpChecks      string
 	HelpDetail      string
 	HelpDetailUp    string
 	HelpDetailDown  string
@@ -220,6 +222,7 @@ var english = Strings{
 	BrowserFailed:   "the browser could not be opened",
 	CopiedURL:       "URL copied",
 	ClipboardFailed: "the clipboard was not available",
+	IssueNoChecks:   "an issue has no checks",
 
 	WarnFailed:  "⚠ skipped %s",
 	WarnCapped:  "⚠ %s: %d of %d",
@@ -236,6 +239,7 @@ var english = Strings{
 	HelpNextTab:     "next tab",
 	HelpPrevTab:     "previous tab",
 	HelpOpen:        "open in browser",
+	HelpChecks:      "open checks",
 	HelpDetail:      "detail",
 	HelpDetailUp:    "detail up",
 	HelpDetailDown:  "detail down",
@@ -324,6 +328,7 @@ var japanese = Strings{
 	BrowserFailed:   "ブラウザを開けなかった",
 	CopiedURL:       "URL コピーしたよ",
 	ClipboardFailed: "クリップボードが使えなかった",
+	IssueNoChecks:   "イシューに CI は無いよ",
 
 	WarnFailed:  "⚠ %s は取得失敗",
 	WarnCapped:  "⚠ %s は %d/%d 件のみ",
@@ -340,6 +345,7 @@ var japanese = Strings{
 	HelpNextTab:     "次のタブ",
 	HelpPrevTab:     "前のタブ",
 	HelpOpen:        "ブラウザで開く",
+	HelpChecks:      "CI を開く",
 	HelpDetail:      "詳細",
 	HelpDetailUp:    "詳細を上へ",
 	HelpDetailDown:  "詳細を下へ",
