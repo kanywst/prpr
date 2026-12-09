@@ -391,6 +391,42 @@ func TestBrowserFailureDoesNotDisturbARefresh(t *testing.T) {
 	}
 }
 
+func TestChecksKeyOpensTheChecksPage(t *testing.T) {
+	var opened []string
+	orig := openURL
+	openURL = func(u string) error { opened = append(opened, u); return nil }
+	t.Cleanup(func() { openURL = orig })
+
+	now := time.Now()
+	issue := gh.PR{
+		Number: 7, Title: "crash on start", Repo: "0-draft/api", Author: "alice",
+		IsIssue: true, URL: "https://github.com/0-draft/api/issues/7", UpdatedAt: now,
+	}
+	m := testModel(t, &fakeFetcher{me: "kanywst"})
+	m, _ = step(t, m, ownersMsg{me: "kanywst"})
+	m, _ = step(t, m, prsMsg{res: gh.Result{PRs: append([]gh.PR{issue}, samplePRs(now)...)}, at: now})
+
+	pr, _ := m.selected()
+	if !pr.IsIssue {
+		t.Fatalf("selected #%d first, want the issue", pr.Number)
+	}
+	m, cmd := step(t, m, tea.KeyPressMsg{Code: 'c', Text: "c"})
+	if msgs := drain(cmd); len(msgs) != 0 || len(opened) != 0 {
+		t.Errorf("c on an issue opened %v", opened)
+	}
+	if m.flash != m.s.IssueNoChecks {
+		t.Errorf("flash = %q, want %q", m.flash, m.s.IssueNoChecks)
+	}
+
+	m, _ = step(t, m, tea.KeyPressMsg{Code: 'j', Text: "j"})
+	pr, _ = m.selected()
+	_, cmd = step(t, m, tea.KeyPressMsg{Code: 'c', Text: "c"})
+	drain(cmd)
+	if want := pr.URL + "/checks"; len(opened) != 1 || opened[0] != want {
+		t.Errorf("opened %v, want [%s]", opened, want)
+	}
+}
+
 func TestErrorDefersRetryByOneInterval(t *testing.T) {
 	m := testModel(t, &fakeFetcher{})
 	m.owners = []string{"kanywst"}

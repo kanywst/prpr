@@ -139,6 +139,7 @@ cache: true
 | `pgup` / `pgdn` | ページ送り |
 | `tab` / `shift+tab` | タブ切り替え |
 | `enter` / `o` | ブラウザで開く |
+| `c` | PR の CI (checks ページ) をブラウザで開く |
 | `y` | URL をクリップボードにコピー |
 | `d` | 詳細ペインの開閉 |
 | `ctrl+u` / `ctrl+d` | 詳細ペインをスクロール |

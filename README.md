@@ -135,6 +135,7 @@ The cache lives in `$XDG_CACHE_HOME/prpr/cache.json`, or `~/.cache/prpr/cache.js
 | `pgup` / `pgdn` | Page |
 | `tab` / `shift+tab` | Switch tabs |
 | `enter` / `o` | Open in the browser |
+| `c` | Open the pull request's checks page |
 | `y` | Copy the URL |
 | `d` | Toggle the detail pane |
 | `ctrl+u` / `ctrl+d` | Scroll the detail pane |

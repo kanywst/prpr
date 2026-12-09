@@ -15,6 +15,7 @@ type KeyMap struct {
 	NextTab     key.Binding
 	PrevTab     key.Binding
 	Open        key.Binding
+	Checks      key.Binding
 	Detail      key.Binding
 	DetailUp    key.Binding
 	DetailDown  key.Binding
@@ -41,6 +42,7 @@ func DefaultKeyMap(s Strings) KeyMap {
 		NextTab:     key.NewBinding(key.WithKeys("tab", "right", "l"), key.WithHelp("tab", s.HelpNextTab)),
 		PrevTab:     key.NewBinding(key.WithKeys("shift+tab", "left", "h"), key.WithHelp("⇧tab", s.HelpPrevTab)),
 		Open:        key.NewBinding(key.WithKeys("enter", "o"), key.WithHelp("⏎", s.HelpOpen)),
+		Checks:      key.NewBinding(key.WithKeys("c"), key.WithHelp("c", s.HelpChecks)),
 		Detail:      key.NewBinding(key.WithKeys("d"), key.WithHelp("d", s.HelpDetail)),
 		DetailUp:    key.NewBinding(key.WithKeys("ctrl+u"), key.WithHelp("ctrl+u", s.HelpDetailUp)),
 		DetailDown:  key.NewBinding(key.WithKeys("ctrl+d"), key.WithHelp("ctrl+d", s.HelpDetailDown)),
@@ -68,9 +70,9 @@ func (k KeyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.Top, k.Bottom},
 		{k.PageUp, k.PageDown, k.PrevTab, k.NextTab},
-		{k.Open, k.Copy, k.Detail, k.Refresh},
+		{k.Open, k.Checks, k.Copy, k.Detail},
 		{k.DetailUp, k.DetailDown, k.Filter, k.ClearFilter},
-		{k.Sort, k.Help, k.Suspend, k.Quit},
+		{k.Refresh, k.Sort, k.Help, k.Suspend, k.Quit},
 	}
 }
 

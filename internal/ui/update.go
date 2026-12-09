@@ -445,6 +445,16 @@ func (m Model) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, m.openCmd(pr.URL)
 		}
 
+	case key.Matches(msg, m.keys.Checks):
+		if pr, ok := m.selected(); ok {
+			m.markSeen()
+			if pr.IsIssue {
+				m.setFlash(m.s.IssueNoChecks)
+				return m, nil
+			}
+			return m, m.openCmd(pr.URL + "/checks")
+		}
+
 	case key.Matches(msg, m.keys.Copy):
 		if pr, ok := m.selected(); ok {
 			m.markSeen()
