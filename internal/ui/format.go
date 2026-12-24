@@ -148,7 +148,8 @@ func stateWord(st gh.State, s Strings) (icon, word string) {
 
 // matchesFilter reports whether a pull request matches a filter query. The
 // query is matched case-insensitively against every field a person is likely
-// to type: title, repo, author, number (with or without "#"), and labels.
+// to type: title, repo, author, number (with or without "#"), and labels. A
+// term naming a state, like is:failing, matches its state as well.
 func matchesFilter(pr gh.PR, query string) bool {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
@@ -167,6 +168,9 @@ func matchesFilter(pr gh.PR, query string) bool {
 	// Every whitespace-separated term must match somewhere, so "kt api" narrows
 	// rather than widens.
 	for _, term := range strings.Fields(q) {
+		if state, ok := strings.CutPrefix(term, "is:"); ok && matchesState(pr, state) {
+			continue
+		}
 		hit := false
 		for _, f := range fields {
 			if strings.Contains(f, term) {
@@ -179,6 +183,37 @@ func matchesFilter(pr gh.PR, query string) bool {
 		}
 	}
 	return true
+}
+
+// stateFilters are the words "is:" takes, one per state the row has an icon
+// for. A draft's checks count even though its icon hides them.
+var stateFilters = []struct {
+	word string
+	keep func(gh.PR) bool
+}{
+	{"passing", func(p gh.PR) bool { return p.Check == gh.CheckSuccess }},
+	{"running", func(p gh.PR) bool { return p.Check == gh.CheckPending || p.Check == gh.CheckExpected }},
+	{"failing", func(p gh.PR) bool { return p.Check == gh.CheckFailure || p.Check == gh.CheckError }},
+	{"approved", func(p gh.PR) bool { return p.Review == gh.ReviewApproved }},
+	{"changes", func(p gh.PR) bool { return p.Review == gh.ReviewChanges }},
+	{"review", func(p gh.PR) bool { return p.Review == gh.ReviewRequired }},
+	{"conflict", gh.PR.Conflicts},
+	{"draft", func(p gh.PR) bool { return p.IsDraft }},
+}
+
+// matchesState reports whether a pull request is in the state the start of a
+// word names. A prefix is enough, and an empty one matches everything, so the
+// list narrows while the word is being typed instead of blinking empty.
+func matchesState(pr gh.PR, prefix string) bool {
+	if prefix == "" {
+		return true
+	}
+	for _, f := range stateFilters {
+		if strings.HasPrefix(f.word, prefix) && f.keep(pr) {
+			return true
+		}
+	}
+	return false
 }
 
 // truncate shortens s to width display cells, appending an ellipsis when it

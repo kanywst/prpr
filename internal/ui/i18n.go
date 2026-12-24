@@ -228,7 +228,7 @@ var english = Strings{
 	WarnCapped:  "⚠ %s: %d of %d",
 	WarnPartial: "⚠ some of %s hidden",
 
-	FilterPlaceholder: "title / repo / author / #number",
+	FilterPlaceholder: "title / repo / author / #number / is:failing",
 
 	HelpUp:          "up",
 	HelpDown:        "down",
@@ -334,7 +334,7 @@ var japanese = Strings{
 	WarnCapped:  "⚠ %s は %d/%d 件のみ",
 	WarnPartial: "⚠ %s は一部見えない",
 
-	FilterPlaceholder: "タイトル / リポ / 作者 / #番号",
+	FilterPlaceholder: "タイトル / リポ / 作者 / #番号 / is:failing",
 
 	HelpUp:          "上へ",
 	HelpDown:        "下へ",
