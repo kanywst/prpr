@@ -140,6 +140,8 @@ func TestMatchesFilterByState(t *testing.T) {
 		{"is:draft is:failing", gh.PR{IsDraft: true, Check: gh.CheckFailure}, true},
 		// A word that names no state matches nothing, rather than everything.
 		{"is:nonsense", ready, false},
+		// Labels are free text, so one that looks like a state is still found.
+		{"is:wontfix", gh.PR{Labels: []string{"is:wontfix"}}, true},
 	}
 	for _, tt := range tests {
 		if got := matchesFilter(tt.pr, tt.query); got != tt.want {

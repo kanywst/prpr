@@ -149,7 +149,7 @@ func stateWord(st gh.State, s Strings) (icon, word string) {
 // matchesFilter reports whether a pull request matches a filter query. The
 // query is matched case-insensitively against every field a person is likely
 // to type: title, repo, author, number (with or without "#"), and labels. A
-// term naming a state, like is:failing, matches its state instead.
+// term naming a state, like is:failing, matches its state as well.
 func matchesFilter(pr gh.PR, query string) bool {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
@@ -168,10 +168,7 @@ func matchesFilter(pr gh.PR, query string) bool {
 	// Every whitespace-separated term must match somewhere, so "kt api" narrows
 	// rather than widens.
 	for _, term := range strings.Fields(q) {
-		if state, ok := strings.CutPrefix(term, "is:"); ok {
-			if !matchesState(pr, state) {
-				return false
-			}
+		if state, ok := strings.CutPrefix(term, "is:"); ok && matchesState(pr, state) {
 			continue
 		}
 		hit := false
