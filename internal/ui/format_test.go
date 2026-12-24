@@ -94,6 +94,60 @@ func TestMatchesFilter(t *testing.T) {
 	}
 }
 
+func TestMatchesFilterByState(t *testing.T) {
+	failing := gh.PR{Title: "fix api", Check: gh.CheckFailure, Review: gh.ReviewChanges}
+	errored := gh.PR{Check: gh.CheckError}
+	running := gh.PR{Check: gh.CheckPending, Review: gh.ReviewRequired}
+	expected := gh.PR{Check: gh.CheckExpected}
+	ready := gh.PR{Check: gh.CheckSuccess, Review: gh.ReviewApproved}
+	conflicting := gh.PR{Mergeable: gh.MergeableConflict, IsDraft: true}
+	bare := gh.PR{Title: "this is: failing"}
+
+	tests := []struct {
+		query string
+		pr    gh.PR
+		want  bool
+	}{
+		{"is:failing", failing, true},
+		{"is:failing", errored, true},
+		{"is:failing", running, false},
+		{"is:failing", bare, false},
+		{"IS:Failing", failing, true},
+		{"is:running", running, true},
+		{"is:running", expected, true},
+		{"is:running", ready, false},
+		{"is:passing", ready, true},
+		{"is:passing", failing, false},
+		{"is:approved", ready, true},
+		{"is:approved", running, false},
+		{"is:changes", failing, true},
+		{"is:changes", ready, false},
+		{"is:review", running, true},
+		{"is:review", ready, false},
+		{"is:conflict", conflicting, true},
+		{"is:conflict", ready, false},
+		{"is:draft", conflicting, true},
+		{"is:draft", ready, false},
+		// Half-typed words already narrow.
+		{"is:", bare, true},
+		{"is:fail", failing, true},
+		{"is:fail", ready, false},
+		// Terms are ANDed, with each other and with plain text.
+		{"is:failing api", failing, true},
+		{"is:failing readme", failing, false},
+		{"is:passing is:approved", ready, true},
+		{"is:passing is:draft", ready, false},
+		{"is:draft is:failing", gh.PR{IsDraft: true, Check: gh.CheckFailure}, true},
+		// A word that names no state matches nothing, rather than everything.
+		{"is:nonsense", ready, false},
+	}
+	for _, tt := range tests {
+		if got := matchesFilter(tt.pr, tt.query); got != tt.want {
+			t.Errorf("matchesFilter(%+v, %q) = %v, want %v", tt.pr, tt.query, got, tt.want)
+		}
+	}
+}
+
 func TestTruncateRespectsDisplayWidth(t *testing.T) {
 	if got := truncate("hello", 0); got != "" {
 		t.Errorf("truncate(width 0) = %q, want empty", got)
