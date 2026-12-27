@@ -10,7 +10,7 @@
 # below are load-bearing: the walkthrough has to still be running when the
 # refresh that drops it lands, or the farewell banner never appears on camera.
 #
-# Recorded with VHS 0.11.0. VHS 0.12.0 exits successfully without writing the
+# Recorded with VHS 2.0.1. VHS 0.12.0 exits successfully without writing the
 # GIF at all on macOS with ffmpeg 9, so check that docs/demo.gif was actually
 # rewritten rather than trusting the "Creating ..." line.
 
@@ -18,8 +18,9 @@ Output docs/demo.gif
 
 Set Shell "bash"
 Set FontSize 15
-Set Width 1080
-Set Height 680
+# Wide enough for the detail pane to open beside the list.
+Set Width 1420
+Set Height 600
 Set Padding 24
 Set Margin 12
 Set MarginFill "#1a1a2e"
@@ -35,38 +36,38 @@ Enter
 # Owner discovery, then the first fetch.
 Sleep 3s
 
-# Walk the list.
-Down Sleep 700ms
-Down Sleep 700ms
+# Walk the list down to the red one.
+Down Sleep 600ms
+Down Sleep 600ms
 Down Sleep 900ms
 
-# The detail pane, side by side at this width.
+# The detail pane, with the body as Markdown.
 Type "d"
-Sleep 2s
-Ctrl+D
-Sleep 1200ms
+Sleep 3s
 Type "d"
-Sleep 600ms
+Sleep 500ms
 
-# Filter down to one repository, then clear it.
+# Filter down to what can be merged, letting tab complete the word.
 Type "/"
 Sleep 400ms
-Type "worker"
-Sleep 1500ms
+Type "needs:m"
+Sleep 900ms
+Tab
+Sleep 1400ms
 Enter
-Sleep 1200ms
+Sleep 900ms
 Escape
-Sleep 800ms
+Sleep 700ms
 
-# Tabs.
-Tab Sleep 1200ms
-Tab Sleep 1200ms
-Tab Sleep 1200ms
-Tab Sleep 1200ms
-Tab Sleep 1s
+# Hide one, and look at a tab.
+Type "x"
+Sleep 1400ms
+Type "2"
+Sleep 1300ms
+Type "1"
 
 # Wait for the refresh that finds #127 merged, and let the banner be read.
-Sleep 6s
+Sleep 5s
 
 Type "q"
 Sleep 1500ms

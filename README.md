@@ -4,7 +4,7 @@
 
 **English** | [日本語](README.ja.md)
 
-**prpr** puts every open GitHub pull request you can see on one screen. Press enter to open one in the browser, and watch it wave goodbye with a 🎉 when it gets merged.
+**prpr** puts every open GitHub pull request you can see on one screen, with what waits on you at the top. Press enter to open one in the browser, and watch it wave goodbye with a 🎉 when it gets merged.
 
 There is nothing to configure. prpr asks GitHub who you are and watches **your own account plus every org you belong to**, along with the pull requests you opened and the reviews you were asked for anywhere else. A [config file](#config-file) is there when you want to change that.
 
@@ -12,22 +12,28 @@ There is nothing to configure. prpr asks GitHub who you are and watches **your o
 
 ## What it does
 
+- **Says whose move it is.** Every row names its [next move](#next-moves): review, fix checks, rebase, merge, or who it is waiting for. What is yours comes first, and the header adds it up.
 - **Finds its own owners.** Asks GitHub for your login and your orgs at startup, then lists every open pull request under them.
 - **Reaches outside them too.** Your pull requests to other people's projects, and review requests from orgs you are not in, are searched as well.
 - **Notices merges.** When a pull request leaves the list, prpr looks up how it ended and shows a farewell banner for a few seconds before it fades.
-- **Notices arrivals.** A pull request that joins the list after it was first shown, a new review request say, is marked 🆕 until you move the cursor onto it. Widening what is watched (a new org, `exclude_owners` shrinking) brings its pull requests in as arrivals too.
-- **Notices changes.** When the checks, the review or the mergeability of a pull request already on the list turn into something the row shows differently (its CI finished, a reviewer approved it, it started to conflict with its base), it is marked 🔔 until you move the cursor onto it. That includes what changed while prpr was closed.
-- **Six tabs.** Everything, yours, awaiting your review, elsewhere (outside the watched owners), drafts, and bots, each with a live count. Pull requests opened by bots (dependabot, renovate and the like) live only in the bots tab, unless one asks you for a review by name.
+- **Notices arrivals.** A pull request that joins the list after it was first shown, a new review request say, is marked 🆕 until the cursor rests on it. Widening what is watched (a new org, `exclude_owners` shrinking) brings its pull requests in as arrivals too.
+- **Notices changes.** When the checks, the review or the mergeability of a pull request already on the list turn into something the row shows differently (its CI finished, a reviewer approved it, it started to conflict with its base), it is marked 🔔 until the cursor rests on it. That includes what changed while prpr was closed.
+- **Tabs.** Everything, yours, awaiting your review, elsewhere (outside the watched owners), drafts, bots, and done, each with a live count. Pull requests opened by bots (dependabot, renovate and the like) live only in the bots tab, unless one asks you for a review by name or is assigned to you.
+- **Remembers what landed.** The done tab keeps the last 50 pull requests prpr saw merged or closed.
+- **Hides and pins.** `x` hides a row until somebody updates it, `p` keeps one on top. Both are remembered between runs, and neither touches GitHub.
+- **Sees stacks.** A pull request that targets another open one's branch says so, `↳#128`, and does not count as ready before that one lands.
 - **Issues too, if you like.** `--issues` (or `issues: true`) mixes open issues into the list, marked 🎫, searched the same way as pull requests. They get an issues tab of their own, and the review tab becomes "your turn": review requests plus the issues assigned to you.
 - **Keeps going when an org does not answer.** An org that refuses the search (SAML SSO the token is not authorized for, say) is named in the header, and the rest of the list stays up. When an owner has more open pull requests than one search returns, the header says so too.
-- **Filtering.** `/` searches titles, repositories, authors, `#number` and labels at once. Space-separated terms are ANDed. `is:failing` and [the like](#filtering-by-state) match what the icons show, so `is:failing api` is every red pull request with "api" in it.
-- **Sorting.** `s` cycles the list between most recently updated (the default), oldest first, and by repository. The tab row names the order while it is not the default.
-- **Detail pane.** `d` shows the branch, the diff stat, reviewers and the body. Side by side at 100 columns or wider, full width when narrower.
-- **Auto refresh.** Every 60 seconds by default, with a countdown in the header.
+- **Filtering.** `/` searches titles, repositories, authors, `#number` and labels at once. Space-separated terms are ANDed, `-term` excludes, and [qualifiers](#filtering) such as `is:failing` or `needs:merge` ask about one thing. `tab` completes them.
+- **Sorting.** `s` cycles the list between next move (the default), most recently updated, oldest first, and by repository. The tab row names the order while it is not the one prpr started in.
+- **Detail pane.** `d` shows which checks failed, who said what, the issues it closes, the branch, the body as rendered Markdown, and the latest comments. It opens beside the list at about 120 columns, below it on a tall terminal, and instead of it otherwise.
+- **Auto refresh.** Every 60 seconds by default, with the age of the list in the header. When the API budget your login shares with `gh` runs low, prpr says so and slows down until it resets.
+- **Desktop notifications, if you like.** With `notify: true`, your terminal tells you when a pull request becomes yours to act on, or yours is merged.
 - **Starts instantly.** The last list is cached on disk and shown the moment prpr opens, while the first refresh runs. Pull requests merged while it was closed still get their farewell.
-- **Stops when you are away.** Polling pauses while the terminal does not have focus.
-- **Mouse support.** Click to select, wheel to scroll.
-- **Light and dark.** The palette is derived from the terminal's reported background color.
+- **Stops when you are away.** Polling pauses while the terminal does not have focus. With `notify` on it slows to every 5 minutes instead.
+- **Mouse support.** Click a row or a tab, wheel to scroll.
+- **Works in a script.** [`prpr list`](#in-a-script) prints the same list as text or JSON.
+- **Light and dark.** The palette is derived from the terminal's reported background color. `NO_COLOR` is honored, and `icons: text` tells every state apart by shape instead of by color.
 - **English or Japanese.** English by default; `--lang ja` switches the whole interface.
 - **Reuses `gh`.** No token to configure.
 
@@ -112,6 +118,18 @@ prpr owners reset                    # go back to discovering them
 
 While the owners are discovered rather than set, `remove` hides an org through `exclude_owners` and `add` brings it back. The owners only decide whose repositories are listed: your own pull requests and review requests elsewhere still show up unless `authored` and `review_requests` are off.
 
+### In a script
+
+`prpr list` prints the list once and exits: aligned in a terminal, tab-separated in a pipe, or as JSON. It takes the same filter as `/`.
+
+```bash
+prpr list needs:review                 # what is waiting for your review
+prpr list --json is:yours | jq length  # how much is on you
+prpr list --cached is:yours | wc -l    # the same from the last refresh, without asking GitHub
+```
+
+The first column, and `next` in the JSON, is the [next move](#next-moves). Pull requests from bots are included; `-author:dependabot` leaves them out. Options go before the filter, and a filter that starts with `-` goes after `--`.
+
 ### Config file
 
 prpr reads `$XDG_CONFIG_HOME/prpr/config.yaml`, or `~/.config/prpr/config.yaml` when `XDG_CONFIG_HOME` is unset, on every platform. The file is optional, every key in it is optional, and a flag given on the command line wins over it. An unknown key is an error, so a typo does not silently do nothing.
@@ -131,14 +149,34 @@ lang: ja
 authored: true
 review_requests: true
 
+# also search the review requests made to your teams (off by default; one more search per refresh)
+team_reviews: true
+
 # list open issues too, marked 🎫 (off by default; doubles the searches per refresh)
 issues: true
 
 # show the last list at start-up (on by default)
 cache: true
+
+# the order to start in: next (default), updated, oldest or repo
+sort: next
+
+# compact (default) is one line per pull request, cozy is two and a gap
+density: compact
+
+# emoji (default) or text
+icons: emoji
+
+# animate the spinner and the farewells (on by default)
+motion: true
+
+# desktop notifications, for terminals that support them (off by default)
+notify: true
 ```
 
 The cache lives in `$XDG_CACHE_HOME/prpr/cache.json`, or `~/.cache/prpr/cache.json`, readable only by you. It is shown with its age in the header until the first refresh lands, and anything merged while prpr was not running gets its farewell then.
+
+What you hid or pinned, and what the done tab remembers, is in `$XDG_STATE_HOME/prpr/state.json`, or `~/.local/state/prpr/state.json`, also readable only by you.
 
 ### Keys
 
@@ -148,18 +186,43 @@ The cache lives in `$XDG_CACHE_HOME/prpr/cache.json`, or `~/.cache/prpr/cache.js
 | `g` / `G` | First / last |
 | `pgup` / `pgdn` | Page |
 | `tab` / `shift+tab` | Switch tabs |
+| `1` … `8` | Go to a tab |
 | `enter` / `o` | Open in the browser |
 | `c` | Open the pull request's checks page |
-| `y` | Copy the URL |
+| `y` / `b` | Copy the URL / the branch name |
+| `p` | Pin to the top, or unpin |
+| `x` | Hide until it is updated, or put back |
+| `X` | Show what is hidden |
 | `d` | Toggle the detail pane |
 | `ctrl+u` / `ctrl+d` | Scroll the detail pane |
 | `r` | Refresh now |
-| `s` | Cycle the sort order: updated / oldest first / repository |
+| `s` | Cycle the sort order: next move / updated / oldest first / repository |
+| `v` | Switch between one line and two per pull request |
 | `/` | Filter |
-| `esc` | Clear the filter |
-| `?` | Expand the help |
+| `esc` | Clear the filter, or close the detail pane |
+| `?` | Every key, icon and filter word |
 | `ctrl+z` | Suspend |
 | `q` / `ctrl+c` | Quit |
+
+### Next moves
+
+Every pull request has exactly one, and the list is in this order.
+
+| Next | Meaning |
+| --- | --- |
+| `review` / `re-review` | You were asked for a review / asked again, or commits followed the changes you requested |
+| `assigned` | An issue assigned to you |
+| `fix checks` / `rebase` / `address` / `threads` | Yours, and held up by red checks / a conflict / requested changes / unresolved review threads |
+| `merge` | Nothing in its way, in a repository you can merge in |
+| `landing` | Merges by itself: in the merge queue, or set to auto-merge |
+| `checks…` / `in review` | Waiting for checks / for somebody else's review |
+| `blocked` | Looks ready, but a repository rule holds the merge back |
+| `stacked` | Waiting for the pull request below it |
+| `ready` | Nothing in its way, for a maintainer to merge |
+| `author` | Somebody else's to fix |
+| `draft` | A draft |
+
+prpr asks GitHub whether a rule blocks the merge only for what otherwise looks ready, because the answer is slow to come by.
 
 ### Icons
 
@@ -168,23 +231,30 @@ The cache lives in `$XDG_CACHE_HOME/prpr/cache.json`, or `~/.cache/prpr/cache.js
 | 🟢 / 🟡 / 🔴 / ⚪ | Checks passing / running / failing / none |
 | 📝 | Draft |
 | 🎫 | Issue (with `--issues`) |
-| 🆕 | Joined the list since prpr opened, or since the last run. Cleared once you move the cursor onto it |
-| 🔔 | Its check, review or conflict icon changed since it was last shown. Cleared once you move the cursor onto it |
+| 🆕 | Joined the list since prpr opened, or since the last run. Cleared once the cursor rests on it |
+| 🔔 | Its check, review or conflict icon changed since it was last shown. Cleared once the cursor rests on it |
 | ✅ / 🔁 / 👀 | Approved / changes requested / review requested |
 | 💥 | Conflicts with its base branch |
+| 📌 / 🙈 | Pinned / hidden, while hidden ones are shown |
 
-### Filtering by state
+### Filtering
 
-These go in the `/` filter, alone or next to other terms. The start of the word is enough: `is:fail`.
+These go in the `/` filter, alone or next to other terms. The start of a word is enough, `is:fail`, and a leading `-` turns any term around: `-is:draft`.
 
 | Term | Keeps |
 | --- | --- |
+| `is:yours` / `is:ready` | Your move / nothing in its way |
+| `needs:review` / `needs:fix` / `needs:merge` | Your moves, by kind |
+| `needs:others` / `needs:author` / `needs:maintainer` | What waits on somebody else |
 | `is:passing` / `is:running` / `is:failing` | 🟢 / 🟡 / 🔴 |
 | `is:approved` / `is:changes` / `is:review` | ✅ / 🔁 / 👀 |
-| `is:conflict` | 💥 |
-| `is:draft` | 📝 |
-
-A draft shows only 📝, but its checks still count: `is:draft is:failing` is every draft that is red.
+| `is:conflict` / `is:draft` | 💥 / 📝 |
+| `is:unresolved` | Unresolved review threads |
+| `is:landing` / `is:stacked` | Merges by itself / targets another pull request |
+| `is:stale` | No update for 14 days |
+| `is:small` / `is:large` | Up to 100 / at least 1,000 changed lines |
+| `is:new` / `is:updated` | 🆕 / 🔔 |
+| `author:` / `repo:` / `label:` / `base:` / `head:` | That field contains the value. `author:@me` is you |
 
 ## Layout
 
@@ -194,13 +264,16 @@ A draft shows only 📝, but its checks still count: `is:draft is:failing` is ev
 | `internal/browser` | The one OS-dependent side effect |
 | `internal/config` | The optional YAML config file |
 | `internal/cache` | The last list, kept on disk for the next start |
+| `internal/state` | What is hidden, pinned and done, kept between runs |
+| `internal/atomicfile` | Private files, replaced in one step |
 | `internal/demo` | The fixture list behind `--demo` |
 | `internal/ui` | The Bubble Tea MVU loop, with pure helpers kept apart from state |
 | `main.go` | Flag parsing, config precedence and wiring |
+| `list.go` / `owners.go` | `prpr list` and `prpr owners` |
 
 `ui.Fetcher` is declared at the point of use, so the whole model is drivable in tests without network access.
 
-Built on [Bubble Tea v2](https://github.com/charmbracelet/bubbletea), [Bubbles v2](https://github.com/charmbracelet/bubbles), [Lip Gloss v2](https://github.com/charmbracelet/lipgloss) and [go-gh](https://github.com/cli/go-gh).
+Built on [Bubble Tea v2](https://github.com/charmbracelet/bubbletea), [Bubbles v2](https://github.com/charmbracelet/bubbles), [Lip Gloss v2](https://github.com/charmbracelet/lipgloss), [Glamour v2](https://github.com/charmbracelet/glamour) and [go-gh](https://github.com/cli/go-gh).
 
 ## Development
 
