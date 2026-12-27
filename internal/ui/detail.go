@@ -11,6 +11,10 @@ import (
 	"charm.land/glamour/v2/styles"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/text"
 
 	"github.com/kanywst/prpr/internal/gh"
 )
@@ -130,9 +134,9 @@ func (m Model) detailContent(pr gh.PR) string {
 		b.WriteString(rule + t.DetailKey.Render(m.s.DetailRecent) + "\n")
 		for _, c := range extra.detail.Recent {
 			// Bots write essays. The pane is for seeing who said what lately.
-			text := truncate(strings.Join(strings.Fields(c.Body), " "), 3*width)
+			said := truncate(strings.Join(strings.Fields(c.Body), " "), 3*width)
 			fmt.Fprintf(&b, "\n%s %s\n%s\n", t.RepoTag.Render(c.Author),
-				t.Empty.Render(m.ago(c.At)), t.DetailBody.Render(lipgloss.Wrap(text, width, "")))
+				t.Empty.Render(m.ago(c.At)), t.DetailBody.Render(lipgloss.Wrap(said, width, "")))
 		}
 	}
 	return b.String()
@@ -189,23 +193,66 @@ func httpsOnly(url string) string {
 	return ""
 }
 
-// htmlComment matches the instructions pull request templates leave behind.
-var htmlComment = regexp.MustCompile(`(?s)<!--.*?-->`)
+// comments matches the instructions pull request templates leave behind, and,
+// so that they are skipped over, code blocks and spans that may show some.
+var comments = regexp.MustCompile("(?ms)^ {0,3}(?:```.*?(?:\n {0,3}```|\\z)|~~~.*?(?:\n {0,3}~~~|\\z))|`[^`\n]+`|<!--.*?-->")
+
+func stripComments(body string) string {
+	return comments.ReplaceAllStringFunc(body, func(match string) string {
+		if strings.HasPrefix(match, "<!--") {
+			return ""
+		}
+		return match
+	})
+}
 
 // maxBody bounds how much of a body is rendered. Generated changelogs run to
 // tens of thousands of lines, and laying one out would stall the interface.
 const maxBody = 20_000
 
+// maxNesting is how deep quotes, lists and the like may go. The time glamour
+// takes explodes with the depth, so a line of a hundred ">" would hang prpr.
+const maxNesting = 16
+
+// tooDeep reports whether body nests deeper than glamour can be trusted with.
+func tooDeep(body string) bool {
+	depth, deepest := 0, 0
+	doc := goldmark.New(goldmark.WithExtensions(extension.GFM, extension.DefinitionList)).
+		Parser().Parse(text.NewReader([]byte(body)))
+	_ = ast.Walk(doc, func(_ ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			depth--
+			return ast.WalkContinue, nil
+		}
+		depth++
+		deepest = max(deepest, depth)
+		if deepest > maxNesting {
+			return ast.WalkStop, nil
+		}
+		return ast.WalkContinue, nil
+	})
+	return deepest > maxNesting
+}
+
 // markdown renders a body for the detail pane. Anything the renderer refuses
 // is shown as it was written.
 func (m Model) markdown(body string, width int) string {
-	body = strings.TrimSpace(htmlComment.ReplaceAllString(body, ""))
+	body = strings.TrimSpace(stripComments(body))
 	if body == "" {
 		return ""
 	}
 	if runes := []rune(body); len(runes) > maxBody {
 		body = string(runes[:maxBody]) + "\n\n…"
 	}
+	if !tooDeep(body) {
+		if out, err := m.glamour(body, width); err == nil {
+			return out
+		}
+	}
+	return m.theme.DetailBody.Render(lipgloss.Wrap(body, width, ""))
+}
+
+func (m Model) glamour(body string, width int) (string, error) {
 	style := styles.LightStyleConfig
 	if m.theme.Dark {
 		style = styles.DarkStyleConfig
@@ -214,11 +261,43 @@ func (m Model) markdown(body string, width int) string {
 	style.Document.Margin = &none
 	style.Document.BlockPrefix, style.Document.BlockSuffix = "", ""
 	r, err := glamour.NewTermRenderer(glamour.WithStyles(style), glamour.WithWordWrap(width))
-	if err == nil {
-		var out string
-		if out, err = r.Render(body); err == nil {
-			return strings.Trim(out, "\n")
-		}
+	if err != nil {
+		return "", err
 	}
-	return m.theme.DetailBody.Render(lipgloss.Wrap(body, width, ""))
+	out, err := r.Render(body)
+	return strings.Trim(onlyStyling(out), "\n"), err
 }
+
+// onlyStyling drops every escape sequence but colors and links, and every
+// control character but the newline. The body was cleaned when it was fetched,
+// but Markdown decodes entities, so "&#27;" is an escape character again by now.
+func onlyStyling(s string) string {
+	s = strings.Map(func(r rune) rune {
+		switch {
+		case r >= 0x7f && r < 0xa0, r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
+			return -1
+		default:
+			return r
+		}
+	}, s)
+
+	var b strings.Builder
+	var state byte
+	for s != "" {
+		seq, width, n, next := ansi.DecodeSequence(s, state, nil)
+		switch {
+		case width > 0, seq == "\n", sgr.MatchString(seq), link.MatchString(seq):
+			b.WriteString(seq)
+		case seq != "" && seq[0] >= 0x80:
+			// Zero-width characters are text as well.
+			b.WriteString(seq)
+		}
+		s, state = s[n:], next
+	}
+	return b.String()
+}
+
+var (
+	sgr  = regexp.MustCompile(`^\x1b\[[0-9;:]*m$`)
+	link = regexp.MustCompile(`^\x1b\]8;[^\x00-\x1f]*(\x07|\x1b\\)$`)
+)
