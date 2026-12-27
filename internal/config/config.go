@@ -86,13 +86,21 @@ func Load(path string, required bool) (Config, error) {
 	case err != nil:
 		return cfg, fmt.Errorf("could not read the config file: %w", err)
 	}
+	if cfg, err = parse(data); err != nil {
+		return cfg, fmt.Errorf("%s: %w", path, err)
+	}
+	return cfg, nil
+}
 
+// parse reads the contents of a config file on top of the defaults.
+func parse(data []byte) (Config, error) {
+	cfg := Default()
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	// A misspelled key would otherwise be ignored without a word, leaving
 	// someone wondering why their setting does nothing.
 	dec.KnownFields(true)
 	if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
-		return cfg, fmt.Errorf("%s: %w", path, err)
+		return cfg, err
 	}
 	// Any later document after a "---" would be ignored just as silently. A
 	// bare separator decodes as an empty (null) document, which is harmless.
@@ -103,7 +111,7 @@ func Load(path string, required bool) (Config, error) {
 			return cfg, nil
 		}
 		if err != nil || !emptyDocument(&extra) {
-			return cfg, fmt.Errorf("%s: only one YAML document is allowed; settings after a --- separator are never read", path)
+			return cfg, errors.New("only one YAML document is allowed; settings after a --- separator are never read")
 		}
 	}
 }
