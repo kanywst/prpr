@@ -207,7 +207,20 @@ func wireState(c *ui.Config) error {
 	if c.State, err = state.Load(path); err != nil {
 		return err
 	}
-	c.SaveState = func(s state.State) error { return state.Save(path, s) }
+	// Another prpr may be open, so only what changed here is written. The model
+	// never runs two saves at once.
+	base := c.State
+	c.SaveState = func(s state.State) error {
+		disk, err := state.Load(path)
+		if err != nil {
+			return err
+		}
+		if err := state.Save(path, state.Merge(disk, base, s)); err != nil {
+			return err
+		}
+		base = s
+		return nil
+	}
 	return nil
 }
 

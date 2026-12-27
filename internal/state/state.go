@@ -1,6 +1,6 @@
 // Package state keeps what prpr has to remember between runs that GitHub does
-// not know: the pull requests the user hid or pinned, and the ones that were recently
-// merged or closed. Unlike the cache, losing it loses something.
+// not know: the pull requests the user hid or pinned, and the ones that were
+// recently merged or closed. Unlike the cache, losing it loses something.
 package state
 
 import (
@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/kanywst/prpr/internal/atomicfile"
@@ -73,6 +75,49 @@ func Load(path string) (State, error) {
 		return State{}, fmt.Errorf("the state file %s is version %d, and this prpr reads version %d", path, s.Version, version)
 	}
 	return s, nil
+}
+
+// Merge applies what changed between base and mine to disk, which another
+// prpr may have written to since base was read.
+func Merge(disk, base, mine State) State {
+	return State{
+		Hidden: merge(disk.Hidden, base.Hidden, mine.Hidden),
+		Pinned: merge(disk.Pinned, base.Pinned, mine.Pinned),
+		Done:   mergeDone(mine.Done, disk.Done),
+	}
+}
+
+func merge[V comparable](disk, base, mine map[string]V) map[string]V {
+	out := make(map[string]V, len(disk)+1)
+	maps.Copy(out, disk)
+	for k := range base {
+		if _, kept := mine[k]; !kept {
+			delete(out, k)
+		}
+	}
+	for k, v := range mine {
+		if was, had := base[k]; !had || was != v {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// mergeDone is both lists, newest first. Nothing is ever taken off one except
+// by its length.
+func mergeDone(mine, disk []Done) []Done {
+	out := slices.Clone(mine)
+	had := make(map[string]bool, len(mine))
+	for _, d := range mine {
+		had[d.PR.Key()] = true
+	}
+	for _, d := range disk {
+		if !had[d.PR.Key()] {
+			out = append(out, d)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Done) int { return b.At.Compare(a.At) })
+	return out[:min(len(out), MaxDone)]
 }
 
 // Save writes s to path. The file is private to the user: it names pull

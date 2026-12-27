@@ -1,6 +1,7 @@
 package state
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -49,5 +50,27 @@ func TestAnUnreadableFileIsReported(t *testing.T) {
 		if _, err := Load(path); err == nil {
 			t.Errorf("Load(%q) succeeded", content)
 		}
+	}
+}
+
+func TestMergeKeepsWhatAnotherPrprWrote(t *testing.T) {
+	at := time.Unix(1000, 0)
+	done := func(n int, at time.Time) Done { return Done{PR: gh.PR{Repo: "o/r", Number: n}, At: at} }
+	base := State{Pinned: map[string]bool{"a": true, "b": true}, Hidden: map[string]time.Time{"h": at}}
+	disk := State{Pinned: map[string]bool{"a": true, "b": true, "theirs": true}, Done: []Done{done(1, at)}}
+	mine := State{
+		Pinned: map[string]bool{"b": true, "ours": true}, Hidden: map[string]time.Time{"h": at},
+		Done: []Done{done(2, at.Add(time.Hour))},
+	}
+
+	got := Merge(disk, base, mine)
+	if want := map[string]bool{"b": true, "theirs": true, "ours": true}; !maps.Equal(got.Pinned, want) {
+		t.Errorf("pinned = %v, want %v", got.Pinned, want)
+	}
+	if len(got.Hidden) != 0 {
+		t.Errorf("hidden = %v, want what the other one put back to stay back", got.Hidden)
+	}
+	if len(got.Done) != 2 || got.Done[0].PR.Number != 2 {
+		t.Errorf("done = %v, want #2 and then #1", got.Done)
 	}
 }
