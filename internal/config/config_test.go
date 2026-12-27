@@ -126,3 +126,17 @@ func TestLoadRejectsASecondDocument(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateRejectsUnknownChoices(t *testing.T) {
+	for _, change := range []func(*Config){
+		func(c *Config) { c.Sort = "nxet" },
+		func(c *Config) { c.Density = "" },
+		func(c *Config) { c.Icons = "nerd" },
+	} {
+		cfg := Default()
+		change(&cfg)
+		if err := cfg.Validate(); err == nil {
+			t.Errorf("Validate accepted %+v", cfg)
+		}
+	}
+}
