@@ -18,6 +18,8 @@ func TestSaveOwnersKeepsTheRestOfTheFile(t *testing.T) {
 		{"flow", "# who\nowners: [a, b] # note\n\nlang: ja\n", []string{"b", "c"}, nil, "# who\nowners: [b, c] # note\n\nlang: ja\n"},
 		{"flow over lines", "owners: [\n  a,\n  b,\n]\nlang: ja\n", []string{"a"}, nil, "owners: [a]\nlang: ja\n"},
 		{"null", "owners: # none\nlang: ja\n", []string{"a"}, nil, "owners: [a] # none\nlang: ja\n"},
+		{"explicit null", "owners: null # none\nlang: ja\n", []string{"a"}, nil, "owners: [a] # none\nlang: ja\n"},
+		{"tilde", "owners: ~\n", []string{"a"}, nil, "owners: [a]\n"},
 		{
 			"block", "owners:\n  # work\n  - a # x\n\n  # play\n  - b\n\n# language\nlang: ja\n",
 			[]string{"b", "c"}, nil,
@@ -27,6 +29,7 @@ func TestSaveOwnersKeepsTheRestOfTheFile(t *testing.T) {
 		{"block emptied", "owners:\n  - a\nlang: ja\n", nil, nil, "owners: []\nlang: ja\n"},
 		{"both keys", "exclude_owners: [x]\nowners: [a]\n", []string{"b"}, []string{"z"}, "exclude_owners: [z]\nowners: [b]\n"},
 		{"names YAML would misread", "", []string{"null", "123", "0-draft"}, nil, "owners: [\"null\", \"123\", 0-draft]\n"},
+		{"alias", "owners: &o [a]\nexclude_owners: *o\n", []string{"b"}, []string{"c"}, "owners: &o [b]\nexclude_owners: [c]\n"},
 		{"unchanged", "owners:   [ a ]\n", []string{"a"}, nil, "owners:   [ a ]\n"},
 	}
 	for _, tt := range tests {
@@ -46,7 +49,6 @@ func TestSaveOwnersRefusesWhatItCannotEdit(t *testing.T) {
 	for _, body := range []string{
 		"{lang: ja}\n",
 		"lang: ja\n---\n",
-		"owners: &o [a]\nexclude_owners: *o\n",
 		"intervall: 30s\n",
 	} {
 		path := writeConfig(t, body)
@@ -80,6 +82,13 @@ func TestSaveOwnersWritesThroughASymlink(t *testing.T) {
 	}
 	if got := readFile(t, target); got != "owners: [b]\n" {
 		t.Errorf("the link's target holds %q", got)
+	}
+	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the symlink was replaced: %v, %v", info, err)
+	}
+	left, err := os.ReadDir(filepath.Dir(target))
+	if err != nil || len(left) != 1 {
+		t.Errorf("temporary files were left behind: %v, %v", left, err)
 	}
 }
 

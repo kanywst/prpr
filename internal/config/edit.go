@@ -62,12 +62,44 @@ func SaveOwners(path string, owners, excluded []string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("could not create the config directory: %w", err)
 	}
-	// Written in place rather than renamed over: the file may well be a
-	// symlink into a dotfiles repository.
-	if err := os.WriteFile(path, []byte(out), 0o600); err != nil {
+	if err := replaceFile(path, []byte(out)); err != nil {
 		return fmt.Errorf("could not write the config file: %w", err)
 	}
 	return nil
+}
+
+// replaceFile swaps in the new contents in one step, so that a crash or a full
+// disk cannot leave a hand-written file torn. A symlink, into a dotfiles
+// repository say, stays one: the file it points to is what gets replaced.
+func replaceFile(path string, data []byte) error {
+	target, err := filepath.EvalSymlinks(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		// Nothing there to tear yet.
+		return os.WriteFile(path, data, 0o600)
+	}
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(target), ".config-*.yaml")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), info.Mode().Perm()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), target)
 }
 
 // sameButOwners reports whether a and b agree on everything but the owners.
@@ -102,6 +134,10 @@ func setList(src, key string, items []string) (string, error) {
 	rest := strings.Join(lines[name.Line-1:], "")
 	if value.Kind != yaml.SequenceNode {
 		_, after, _ := strings.Cut(rest, ":")
+		// An explicit null (or ~) gives way to the list.
+		if value.Value != "" {
+			_, after, _ = strings.Cut(after, value.Value)
+		}
 		return head + key + ": " + flowList(items) + after, nil
 	}
 	before, after, _ := strings.Cut(rest, "[")

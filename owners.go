@@ -28,6 +28,9 @@ remove hides an org and add brings it back.
 // listCommand is what a bare "prpr owners" runs.
 const listCommand = "list"
 
+// helpArgs all ask for the usage text.
+var helpArgs = []string{"help", "-h", "-help", "--help"}
+
 // loginPattern is what a GitHub login can look like. The underscore is there
 // for enterprise managed users.
 var loginPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
@@ -38,11 +41,16 @@ func runOwners(w io.Writer, path string, args []string) error {
 	if len(args) > 0 {
 		cmd, args = args[0], args[1:]
 	}
-	if slices.Contains([]string{"help", "-h", "-help", "--help"}, cmd) {
+	if slices.Contains(helpArgs, cmd) {
 		_, err := fmt.Fprint(w, ownersUsage)
 		return err
 	}
 
+	for _, a := range append([]string{cmd}, args...) {
+		if strings.HasPrefix(a, "-") {
+			return fmt.Errorf("owners takes no option %s; --config goes before owners", a)
+		}
+	}
 	names, err := parseOwners(args)
 	if err != nil {
 		return err
@@ -60,12 +68,15 @@ func runOwners(w io.Writer, path string, args []string) error {
 		return fmt.Errorf("unknown command \"owners %s\" (see prpr owners --help)", cmd)
 	}
 
+	// A mistyped --config is worth reporting when there is nothing to show;
+	// the editing commands create the file instead.
+	required := path != "" && cmd == listCommand
 	if path == "" {
 		if path, err = config.Path(); err != nil {
 			return err
 		}
 	}
-	cfg, err := config.Load(path, false)
+	cfg, err := config.Load(path, required)
 	if err != nil {
 		return err
 	}

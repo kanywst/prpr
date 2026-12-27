@@ -27,6 +27,8 @@ func TestRunOwners(t *testing.T) {
 		{name: "remove the last", in: "owners: [a]\n", args: "remove a", err: "leave no owners"},
 		{name: "bad name", args: "set a/b", err: "not a GitHub user or org name"},
 		{name: "nothing to set", args: "set", err: "at least one owner"},
+		{name: "option after the command", args: "--config x", err: "--config goes before owners"},
+		{name: "option among the owners", args: "add --config x", err: "--config goes before owners"},
 		{name: "unknown command", args: "frob a", err: "unknown command"},
 	}
 	for _, tt := range tests {
@@ -58,6 +60,27 @@ func TestRunOwners(t *testing.T) {
 				t.Errorf("file = %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+func TestRunOwnersExplicitConfigMissing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nope.yaml")
+	if err := run([]string{"--config", path, "owners"}); err == nil {
+		t.Error("listing a --config that does not exist succeeded")
+	}
+	if err := run([]string{"--config", path, "owners", "set", "a"}); err != nil {
+		t.Errorf("set did not create the file: %v", err)
+	}
+}
+
+func TestRunOwnersRejectsOtherFlags(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	err := run([]string{"--config", path, "--owner", "b", "owners", "set", "a"})
+	if err == nil || !strings.Contains(err.Error(), "--owner has no effect") {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Error("the config file was written anyway")
 	}
 }
 

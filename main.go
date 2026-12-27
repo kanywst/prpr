@@ -81,6 +81,15 @@ func run(args []string) error {
 		if fs.Arg(0) != "owners" {
 			return fmt.Errorf("unknown command %q (see prpr --help)", fs.Arg(0))
 		}
+		var stray error
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name != "config" {
+				stray = fmt.Errorf("--%s has no effect on prpr owners; only --config does", f.Name)
+			}
+		})
+		if stray != nil {
+			return stray
+		}
 		return runOwners(os.Stdout, *configPath, fs.Args()[1:])
 	}
 
