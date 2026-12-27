@@ -38,6 +38,7 @@ func (n searchNode) toPR() (PR, bool) {
 		Queued:       n.MergeQueueEntry != nil,
 		AutoMerge:    n.AutoMergeRequest != nil,
 		FromFork:     n.IsCrossRepository,
+		FromDefault:  n.Repository.DefaultBranchRef != nil && n.Repository.DefaultBranchRef.Name == n.HeadRefName,
 	}
 
 	if n.Author != nil {
@@ -68,7 +69,8 @@ func (n searchNode) toPR() (PR, bool) {
 			pr.Threads++
 		}
 	}
-	if r := n.ViewerLatestReview; r != nil {
+	// A review still being written is no verdict yet.
+	if r := n.ViewerLatestReview; r != nil && r.State != "PENDING" {
 		pr.MyReview = Review(r.State)
 		pr.MyReviewStale = r.Commit != nil && n.HeadRefOid != "" && r.Commit.Oid != n.HeadRefOid
 	}

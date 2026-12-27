@@ -149,7 +149,7 @@ var pullSearch = searchQuery(fmt.Sprintf(`... on PullRequest {
         viewerLatestReview { state commit { oid } }
         comments { totalCount }
         author { __typename login }
-        repository { nameWithOwner viewerPermission }
+        repository { nameWithOwner viewerPermission defaultBranchRef { name } }
         labels(first: 10) { nodes { name } }
         reviewThreads(first: %d) { nodes { isResolved } }
         reviewRequests(first: 100) {
@@ -259,6 +259,10 @@ type searchNode struct {
 	Repository struct {
 		NameWithOwner    string `json:"nameWithOwner"`
 		ViewerPermission string `json:"viewerPermission"`
+		// defaultBranchRef is null in an empty repository.
+		DefaultBranchRef *struct {
+			Name string `json:"name"`
+		} `json:"defaultBranchRef"`
 	} `json:"repository"`
 	Labels struct {
 		Nodes []struct {
@@ -371,8 +375,8 @@ const maxBlockedLookups = 100
 // What the search returns cannot tell: a repository rule can hold a clean,
 // green, approved pull request back, and in some projects holds back every
 // one. mergeStateStatus knows, but is too slow to ask for on the whole list,
-// so it is asked for the few it would change the answer for. When the lookup
-// fails they are left as they look.
+// so it is asked for the few it would change the answer for. Those it gives no
+// answer for are left unsettled.
 func (c *Client) findBlocked(ctx context.Context, prs []PR) {
 	index := make(map[string]int)
 	var ids []string
@@ -394,7 +398,8 @@ func (c *Client) findBlocked(ctx context.Context, prs []PR) {
 	// An error can still come with the nodes that were readable.
 	_ = c.gql.DoWithContext(ctx, blockedQuery, map[string]any{"ids": ids}, &resp)
 	for _, n := range resp.Nodes {
-		if i, ok := index[n.ID]; ok {
+		if i, ok := index[n.ID]; ok && n.MergeStateStatus != "" && n.MergeStateStatus != "UNKNOWN" {
+			prs[i].Settled = true
 			prs[i].Blocked = n.MergeStateStatus == "BLOCKED" || n.MergeStateStatus == "BEHIND"
 		}
 	}

@@ -105,6 +105,9 @@ func TestSearchAsksWhetherReadyMeansReady(t *testing.T) {
 		if want := pr.Number == 1; pr.Blocked != want {
 			t.Errorf("#%d Blocked = %v, want %v", pr.Number, pr.Blocked, want)
 		}
+		if want := pr.Number <= 2; pr.Settled != want {
+			t.Errorf("#%d Settled = %v, want %v", pr.Number, pr.Settled, want)
+		}
 		if !pr.TeamReview {
 			t.Errorf("#%d was found by the team search too, and lost that", pr.Number)
 		}

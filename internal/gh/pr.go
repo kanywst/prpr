@@ -104,6 +104,9 @@ type PR struct {
 	// as a branch protection rule, still holds the merge back. It is only
 	// looked up for pull requests that otherwise look ready.
 	Blocked bool
+	// Settled is set once GitHub has answered whether it is Blocked. An
+	// answer can be missing, and that must not read as a no.
+	Settled bool
 	// TeamReview is set when one of the viewer's teams was asked for a
 	// review. It is only known when team requests are searched for.
 	TeamReview bool
@@ -113,6 +116,9 @@ type PR struct {
 	// FromFork is set when the head branch lives in another repository, where
 	// a matching branch name says nothing about a stack.
 	FromFork bool
+	// FromDefault is set when the head is the default branch of its
+	// repository, which is a merge back and not something to stack on.
+	FromDefault bool
 	// MyReview is the verdict of the viewer's own latest review, and
 	// MyReviewStale is set when commits were pushed after it.
 	MyReview      Review
@@ -178,9 +184,10 @@ func (p PR) AssignedTo(login string) bool {
 }
 
 // WaitsOn reports whether the next move is login's: a review asked of them, or
-// of their team, on a pull request, or an issue assigned to them.
+// of their team, on a pull request, or an issue assigned to them. Their own
+// pull request asking their own team waits on the rest of it.
 func (p PR) WaitsOn(login string) bool {
-	return p.AwaitsReviewFrom(login) || p.TeamReview || p.AssignedTo(login)
+	return p.AwaitsReviewFrom(login) || p.TeamReview && !p.Mine(login) || p.AssignedTo(login)
 }
 
 func containsLogin(logins []string, login string) bool {

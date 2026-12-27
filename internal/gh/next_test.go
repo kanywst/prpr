@@ -102,3 +102,33 @@ func TestStale(t *testing.T) {
 		t.Error("an unknown update time reads as stale")
 	}
 }
+
+func TestNextLeavesTheRightPersonWaiting(t *testing.T) {
+	ready := PR{Repo: "o/r", Number: 1, Author: "me", Check: CheckSuccess, CanMerge: true}
+
+	own := ready
+	own.TeamReview, own.Check = true, CheckFailure
+	if got := own.Next("me", false); got != NextFixChecks {
+		t.Errorf("own pull request asking the own team is %v, want %v", got, NextFixChecks)
+	}
+
+	asked := ready
+	asked.Author, asked.MyReview = "alice", ReviewChanges
+	if got := asked.Next("me", false); got != NextAuthor {
+		t.Errorf("one the viewer requested changes on is %v, want %v", got, NextAuthor)
+	}
+}
+
+func TestStacksIgnoresLongLivedBranches(t *testing.T) {
+	prs := []PR{
+		{Repo: "o/r", Number: 1, HeadRef: "trunk-ish", BaseRef: "develop", FromDefault: true},
+		{Repo: "o/r", Number: 2, HeadRef: "fix", BaseRef: "trunk-ish"},
+		{Repo: "o/r", Number: 3, HeadRef: "develop", BaseRef: "trunk-ish"},
+		{Repo: "o/r", Number: 4, HeadRef: "feat", BaseRef: "develop"},
+		{Repo: "o/r", Number: 5, HeadRef: "feat-2", BaseRef: "feat"},
+	}
+	got := Stacks(prs)
+	if len(got) != 1 || got["o/r#5"] != 4 {
+		t.Errorf("Stacks = %v, want only #5 on #4", got)
+	}
+}

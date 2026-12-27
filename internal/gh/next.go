@@ -84,6 +84,10 @@ func (p PR) Next(me string, stacked bool) Next {
 		return NextReReview
 	case p.Queued && !p.QueueFailed:
 		return NextLanding
+	case !mine && p.MyReview == ReviewChanges:
+		// Without review requirements GitHub gives no decision, and the
+		// changes the viewer asked for would go unnoticed below.
+		return NextAuthor
 	}
 
 	if move, held := p.heldUp(); held {
@@ -153,13 +157,21 @@ const (
 	LargeAt = 1000
 )
 
+// longLived are branches that usually outlive the pull requests opened from
+// them. An open pull request that merges one back or releases it says nothing
+// about the work targeting it.
+var longLived = map[string]bool{
+	"main": true, "master": true, "trunk": true, "develop": true, "development": true,
+	"dev": true, "staging": true, "next": true, "release": true, "production": true,
+}
+
 // Stacks maps the key of every pull request that targets another open one's
 // branch to the number of that one.
 func Stacks(prs []PR) map[string]int {
 	type branch struct{ repo, ref string }
 	heads := make(map[branch]int, len(prs))
 	for _, p := range prs {
-		if !p.IsIssue && !p.FromFork && p.HeadRef != "" {
+		if !p.IsIssue && !p.FromFork && p.HeadRef != "" && !p.FromDefault && !longLived[p.HeadRef] {
 			heads[branch{p.Repo, p.HeadRef}] = p.Number
 		}
 	}
