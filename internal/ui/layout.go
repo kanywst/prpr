@@ -145,7 +145,7 @@ func (m *Model) foldAway() {
 }
 
 // toggleFold folds a section, or unfolds it. A cursor inside the folded one
-// moves to what comes after it.
+// moves to what comes after it, or to the last row when nothing does.
 func (m *Model) toggleFold(name string) {
 	pr, ok := m.selected()
 	inside := ok && !m.folded[name] && m.groupOf(pr).name == name

@@ -251,6 +251,37 @@ func TestThePreviewOpensWhereThereIsRoom(t *testing.T) {
 	}
 }
 
+func TestThePreviewLoadsHoweverItOpened(t *testing.T) {
+	f := &fakeFetcher{me: "kanywst"}
+	m := loadedModel(t, 90, 40, samplePRs(time.Now()))
+	m.fetcher, m.autoDetail = f, true
+	for i, w := range []int{140, 90, 140} {
+		var cmd tea.Cmd
+		m, cmd = step(t, m, tea.WindowSizeMsg{Width: w, Height: 40})
+		for _, msg := range drain(cmd) {
+			m, cmd = step(t, m, msg)
+			drain(cmd)
+		}
+		if i == 0 && len(f.detailed) != 1 {
+			t.Errorf("widening the terminal fetched %v, want the selected one", f.detailed)
+		}
+	}
+}
+
+func TestALeftoverTickDoesNotSpeedUpTheMeter(t *testing.T) {
+	m := inbox(t, 100, 40)
+	m.loading, m.motion = true, true
+	// The spinner takes any number of its very first tick, so start after it.
+	m, _ = step(t, m, m.spinner.Tick())
+	m.frame = 0
+	tick := m.spinner.Tick()
+	m, _ = step(t, m, tick)
+	m, _ = step(t, m, tick)
+	if m.frame != 1 {
+		t.Errorf("frame = %d after the same tick twice, want 1", m.frame)
+	}
+}
+
 func TestTheMeterFillsTheLine(t *testing.T) {
 	for _, w := range []int{minWidth, 81, 200} {
 		m := inbox(t, w, 30)

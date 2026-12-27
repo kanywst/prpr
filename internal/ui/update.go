@@ -71,9 +71,11 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !m.loading || !m.motion {
 			return m, nil
 		}
-		m.frame++
 		var cmd tea.Cmd
-		m.spinner, cmd = m.spinner.Update(msg)
+		if m.spinner, cmd = m.spinner.Update(msg); cmd != nil {
+			// A tick left over from an earlier refresh is turned down.
+			m.frame++
+		}
 		return m, cmd
 
 	case tickMsg:
