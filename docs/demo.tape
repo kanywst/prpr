@@ -18,9 +18,9 @@ Output docs/demo.gif
 
 Set Shell "bash"
 Set FontSize 15
-# Wide enough for the detail pane to open beside the list.
+# Wide enough for the detail pane to be open beside the list.
 Set Width 1420
-Set Height 600
+Set Height 740
 Set Padding 24
 Set Margin 12
 Set MarginFill "#1a1a2e"
@@ -36,15 +36,20 @@ Enter
 # Owner discovery, then the first fetch.
 Sleep 3s
 
-# Walk the list down to the red one.
-Down Sleep 600ms
-Down Sleep 600ms
-Down Sleep 900ms
+# Walk the list down to the red one, the detail pane following along.
+Down Sleep 700ms
+Down Sleep 700ms
+Down Sleep 1800ms
+Screenshot docs/preview.png
 
-# The detail pane, with the body as Markdown.
-Type "d"
-Sleep 3s
-Type "d"
+# Jump to the next section, then find a command by a few letters.
+Type "]"
+Sleep 900ms
+Type ":"
+Sleep 500ms
+Type "sort by rep"
+Sleep 1000ms
+Escape
 Sleep 500ms
 
 # Filter down to what can be merged, letting tab complete the word.
@@ -59,9 +64,11 @@ Sleep 900ms
 Escape
 Sleep 700ms
 
-# Hide one, and look at a tab.
+# Hide one, take it back, and look at a tab.
 Type "x"
-Sleep 1400ms
+Sleep 1200ms
+Type "u"
+Sleep 700ms
 Type "2"
 Sleep 1300ms
 Type "1"

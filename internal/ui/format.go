@@ -70,41 +70,82 @@ const draftIcon = "📝"
 // issue, and the check, review and conflict state for a pull request. The row
 // spreads the same glyphs over columns; this is what a change is judged by.
 func kindIcon(pr gh.PR) string {
-	return strings.Join(slices.DeleteFunc(stateIcons(pr, false), func(s string) bool { return s == "" }), "")
+	return strings.Join(slices.DeleteFunc(stateIcons(pr), func(s string) bool { return s == "" }), "")
 }
 
 // iconSlots is how many state columns stateIcons fills.
 const iconSlots = 3
 
 // stateIcons is the check, review and conflict glyph of a row, "" where there
-// is nothing to say. The text set tells every state apart by shape, for
-// terminals, fonts and eyes that the colored circles do not serve.
-func stateIcons(pr gh.PR, text bool) []string {
+// is nothing to say. The emoji names the state; iconSet.draw decides how it
+// looks.
+func stateIcons(pr gh.PR) []string {
 	if pr.IsIssue {
-		if text {
-			return []string{"i", "", ""}
-		}
 		return []string{issueIcon, "", ""}
 	}
 	review := reviewIcon(pr.Review)
 	if pr.IsDraft {
 		review = draftIcon
 	}
-	icons := []string{checkIcon(pr.Check), review, mergeIcon(pr)}
-	if text {
-		for i, icon := range icons {
-			icons[i] = textIcons[icon]
-		}
-	}
-	return icons
+	return []string{checkIcon(pr.Check), review, mergeIcon(pr)}
 }
 
-// textIcons is the plain counterpart of each state glyph.
+// iconSet is how the state icons are drawn. In the code every icon goes by its
+// emoji, whatever the set.
+type iconSet int
+
+const (
+	// iconGlyphs are one-cell symbols, told apart by shape as well as color.
+	iconGlyphs iconSet = iota
+	iconEmoji
+	// iconText is plain ASCII, for fonts that lack the symbols.
+	iconText
+)
+
+// ParseIcons resolves the icons setting of the config file.
+func ParseIcons(s string) iconSet {
+	switch s {
+	case "emoji":
+		return iconEmoji
+	case "text":
+		return iconText
+	default:
+		return iconGlyphs
+	}
+}
+
+// width is the column an icon of the set takes, gap included.
+func (s iconSet) width() int {
+	if s == iconGlyphs {
+		return 2
+	}
+	return 3
+}
+
+// draw is the set's version of an icon.
+func (s iconSet) draw(icon string) string {
+	switch s {
+	case iconEmoji:
+		return icon
+	case iconText:
+		return textIcons[icon]
+	default:
+		return glyphIcons[icon]
+	}
+}
+
+var glyphIcons = map[string]string{
+	"🟢": "●", "🟡": "◐", "🔴": "✕", "⚪": "○",
+	"✅": "✓", "🔁": "±", "👀": "◇", draftIcon: "✎",
+	conflictIcon: "≠", issueIcon: "◈",
+	arrivedIcon: "✦", changedIcon: "•", hiddenIcon: "⊘", pinnedIcon: "▴",
+}
+
 var textIcons = map[string]string{
-	"🟢": "✓", "🟡": "~", "🔴": "✗", "⚪": "-",
+	"🟢": "v", "🟡": "~", "🔴": "x", "⚪": "-",
 	"✅": "ok", "🔁": "ch", "👀": "rv", draftIcon: "dr",
-	conflictIcon: "!",
-	arrivedIcon:  "+", changedIcon: "*", hiddenIcon: "h", pinnedIcon: "^",
+	conflictIcon: "!", issueIcon: "i",
+	arrivedIcon: "+", changedIcon: "*", hiddenIcon: "h", pinnedIcon: "^",
 }
 
 // mergeIcon is the conflict glyph, or "" for a pull request that merges

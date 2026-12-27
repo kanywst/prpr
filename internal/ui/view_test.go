@@ -180,8 +180,8 @@ func TestRenderMarksIssues(t *testing.T) {
 	}
 	m := loadedModel(t, 120, 40, []gh.PR{issue})
 	out := ansi.Strip(m.render())
-	if !strings.Contains(out, "🎫") || strings.Contains(out, "+0") {
-		t.Errorf("an issue row should carry 🎫 and no diff stat:\n%s", out)
+	if !strings.Contains(out, "◈") || strings.Contains(out, "+0") {
+		t.Errorf("an issue row should carry ◈ and no diff stat:\n%s", out)
 	}
 
 	m, _ = step(t, m, tea.KeyPressMsg{Code: 'd', Text: "d"})

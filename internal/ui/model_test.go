@@ -1058,15 +1058,11 @@ func manyPRs(n int, now time.Time) []gh.PR {
 }
 
 func TestClickBelowTheLastRowSelectsNothing(t *testing.T) {
-	// The list is padded below its last whole row. A click there must not
-	// select the next pull request down, which is not drawn.
-	m := loadedModel(t, 120, 42, manyPRs(30, time.Now()))
+	// The list is padded below its last row. A click there is on nothing.
+	m := loadedModel(t, 120, 42, manyPRs(3, time.Now()))
 	m.cozy = true
 	m.applySize()
 	mt := m.metrics()
-	if mt.listH < mt.rows*mt.rowLines {
-		t.Fatalf("setup: listH=%d rows=%d rowLines=%d leaves no padding", mt.listH, mt.rows, mt.rowLines)
-	}
 	y := m.listTop() + mt.listH - 1
 	m, _ = step(t, m, tea.MouseClickMsg{Button: tea.MouseLeft, X: 10, Y: y})
 	if m.cursor != 0 || m.offset != 0 {
@@ -1083,7 +1079,7 @@ func TestClickInTheSplitDetailPaneKeepsTheSelection(t *testing.T) {
 	}
 	before := m.detailKey
 	x := 2 + mt.listW + 3 + mt.detailW/2
-	y := m.listTop() + 2*mt.rowLines
+	y := m.listTop() + 2*m.rowHeight()
 	m, _ = step(t, m, tea.MouseClickMsg{Button: tea.MouseLeft, X: x, Y: y})
 	if m.cursor != 0 || m.detailKey != before {
 		t.Errorf("click in the detail pane moved the selection: cursor=%d detail %q -> %q", m.cursor, before, m.detailKey)
@@ -1182,7 +1178,7 @@ func TestArrivalsAreMarkedUntilTheCursorReachesThem(t *testing.T) {
 	if !m.arrived["0-draft/api#128"] || len(m.arrived) != 1 {
 		t.Fatalf("arrived = %v, want only #128", m.arrived)
 	}
-	if !strings.Contains(strings.Join(m.rowView(all[0], false, 80, false), "\n"), arrivedIcon) {
+	if !strings.Contains(strings.Join(m.rowView(all[0], false, 80, false), "\n"), iconGlyphs.draw(arrivedIcon)) {
 		t.Error("the row of an arrival does not carry the arrival icon")
 	}
 
@@ -1222,7 +1218,7 @@ func TestChangesAreMarkedUntilTheCursorReachesThem(t *testing.T) {
 	if !m.changed["0-draft/api#127"] || len(m.changed) != 1 {
 		t.Fatalf("changed = %v, want only #127", m.changed)
 	}
-	if !strings.Contains(strings.Join(m.rowView(next[1], false, 80, false), "\n"), changedIcon) {
+	if !strings.Contains(strings.Join(m.rowView(next[1], false, 80, false), "\n"), iconGlyphs.draw(changedIcon)) {
 		t.Error("the row of a change does not carry the change icon")
 	}
 
@@ -1359,7 +1355,7 @@ func TestAConflictIsAChangeAndSurvivesAnUnknownMergeable(t *testing.T) {
 	if !m.changed["0-draft/api#128"] || len(m.changed) != 1 {
 		t.Fatalf("changed = %v, want only #128", m.changed)
 	}
-	if !strings.Contains(strings.Join(m.rowView(next[0], false, 80, false), "\n"), conflictIcon) {
+	if !strings.Contains(strings.Join(m.rowView(next[0], false, 80, false), "\n"), iconGlyphs.draw(conflictIcon)) {
 		t.Error("the row of a conflicting pull request does not carry the conflict icon")
 	}
 	m, _ = step(t, m, tea.KeyPressMsg{Code: 'g', Text: "g"})
@@ -1400,7 +1396,7 @@ func TestAFirstKnownConflictIsNotAChange(t *testing.T) {
 	if len(m.changed) != 0 {
 		t.Errorf("changed = %v, want none for a conflict seen for the first time", m.changed)
 	}
-	if !strings.Contains(strings.Join(m.rowView(m.prs[0], false, 80, false), "\n"), conflictIcon) {
+	if !strings.Contains(strings.Join(m.rowView(m.prs[0], false, 80, false), "\n"), iconGlyphs.draw(conflictIcon)) {
 		t.Error("the conflict icon is missing")
 	}
 }

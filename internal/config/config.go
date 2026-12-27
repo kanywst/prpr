@@ -52,10 +52,13 @@ type Config struct {
 	Cache bool `yaml:"cache"`
 	// Sort is the order the list starts in: next, updated, oldest or repo.
 	Sort string `yaml:"sort"`
-	// Density is compact, one line per pull request, or cozy, two and a gap.
+	// Density is cozy, two lines per pull request, or compact, one.
 	Density string `yaml:"density"`
-	// Icons is emoji or text. Text tells states apart by shape alone.
+	// Icons is glyphs, emoji or text. Text is plain ASCII.
 	Icons string `yaml:"icons"`
+	// Preview opens the detail pane by itself when the terminal is wide enough
+	// to show it beside the list.
+	Preview bool `yaml:"preview"`
 	// Motion animates the spinner and the farewells.
 	Motion bool `yaml:"motion"`
 	// Notify sends a desktop notification when a pull request becomes yours
@@ -73,8 +76,9 @@ func Default() Config {
 		ReviewRequests: true,
 		Cache:          true,
 		Sort:           "next",
-		Density:        "compact",
-		Icons:          "emoji",
+		Density:        "cozy",
+		Icons:          "glyphs",
+		Preview:        true,
 		Motion:         true,
 	}
 }
@@ -159,8 +163,8 @@ func (c Config) Validate() error {
 		allowed  []string
 	}{
 		{"sort", c.Sort, []string{"next", "updated", "oldest", "repo"}},
-		{"density", c.Density, []string{"compact", "cozy"}},
-		{"icons", c.Icons, []string{"emoji", "text"}},
+		{"density", c.Density, []string{"cozy", "compact"}},
+		{"icons", c.Icons, []string{"glyphs", "emoji", "text"}},
 	} {
 		if !slices.Contains(choice.allowed, choice.got) {
 			return fmt.Errorf("%s must be one of %s (got %q)", choice.key, strings.Join(choice.allowed, ", "), choice.got)

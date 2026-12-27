@@ -77,10 +77,14 @@ type Config struct {
 	// Sort is the order the list starts in: next, updated, oldest or repo.
 	// The zero value is updated.
 	Sort string
-	// Cozy gives every pull request two lines and a gap instead of one line.
+	// Cozy gives every pull request two lines instead of one.
 	Cozy bool
-	// TextIcons draws states as characters instead of emoji.
-	TextIcons bool
+	// Icons is how states are drawn: glyphs, emoji or text. The zero value is
+	// glyphs.
+	Icons string
+	// Preview opens the detail pane by itself whenever there is room for it
+	// beside the list.
+	Preview bool
 	// Still turns the animations off.
 	Still bool
 	// Notify sends a desktop notification when a pull request becomes the
@@ -94,14 +98,14 @@ const (
 	tickInterval    = 250 * time.Millisecond
 	farewellLife    = 6 * time.Second
 	farewellFade    = 4 * time.Second
-	cozyRowLines    = 3
+	cozyRowLines    = 2
 	compactRowLines = 1
 
 	// sideBySideWidth and stackedHeight are where the detail pane stops
 	// taking the screen over: wide enough, it goes beside the list; failing
 	// that, tall enough, below it.
-	sideBySideWidth = 120
-	stackedHeight   = 26
+	sideBySideWidth = 110
+	stackedHeight   = 27
 
 	// scrollMargin is how many rows stay visible past the cursor.
 	scrollMargin = 3
@@ -123,6 +127,7 @@ type mode int
 const (
 	modeList mode = iota
 	modeFilter
+	modePalette
 )
 
 // farewell is a pull request that has just left the open list, kept on screen
@@ -154,6 +159,10 @@ type Model struct {
 
 	prs     []gh.PR
 	visible []gh.PR
+	// folded names the sections drawn as a heading only, replaced rather than
+	// mutated. What is in them is kept out of visible, and counted in closed.
+	folded map[string]bool
+	closed []closedGroup
 	// outcomes is how each scope of the last refresh went, for the status
 	// line's partial-failure and page-cap warnings.
 	outcomes  []gh.Outcome
@@ -198,9 +207,16 @@ type Model struct {
 	// most recently updated first.
 	order, defaultOrder sortOrder
 	cozy                bool
-	textIcons           bool
+	icons               iconSet
 	motion              bool
-	notify              bool
+	// frame counts the animation frames of the refresh in flight.
+	frame int
+	// autoDetail lets the width of the terminal decide whether the detail
+	// pane is open, until the user does.
+	autoDetail bool
+	// lastHidden is the pull request undo brings back.
+	lastHidden string
+	notify     bool
 
 	mode      mode
 	loading   bool
@@ -222,8 +238,12 @@ type Model struct {
 	theme         Theme
 	s             Strings
 
-	spinner    spinner.Model
-	filter     textinput.Model
+	spinner spinner.Model
+	filter  textinput.Model
+	// palette is the command palette's input, and paletteAt the entry under
+	// its cursor.
+	palette    textinput.Model
+	paletteAt  int
 	helpOpen   bool
 	helpOffset int
 	detail     viewport.Model
@@ -243,8 +263,8 @@ func New(cfg Config) Model {
 	s := Catalog(cfg.Lang)
 
 	sp := spinner.New(spinner.WithSpinner(spinner.Spinner{
-		Frames: []string{"🌸", "🌺", "🌷", "🌼", "🌻", "🌼", "🌷", "🌺"},
-		FPS:    time.Second / 6,
+		Frames: []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"},
+		FPS:    time.Second / 12,
 	}))
 
 	fi := textinput.New()
@@ -254,6 +274,11 @@ func New(cfg Config) Model {
 	// prpr draws the real terminal cursor at the input's position, so the
 	// input must not also draw a fake one.
 	fi.SetVirtualCursor(false)
+
+	pi := textinput.New()
+	pi.Prompt = ""
+	pi.Placeholder = s.PalettePlaceholder
+	pi.CharLimit = 80
 
 	vp := viewport.New()
 	vp.SoftWrap = true
@@ -276,6 +301,7 @@ func New(cfg Config) Model {
 		s:              s,
 		spinner:        sp,
 		filter:         fi,
+		palette:        pi,
 		detail:         vp,
 		keys:           DefaultKeyMap(s),
 		filterKeys:     DefaultFilterKeyMap(s),
@@ -287,7 +313,8 @@ func New(cfg Config) Model {
 		saveState:      cfg.SaveState,
 		saves:          &saveOrder{},
 		cozy:           cfg.Cozy,
-		textIcons:      cfg.TextIcons,
+		icons:          ParseIcons(cfg.Icons),
+		autoDetail:     cfg.Preview,
 		motion:         !cfg.Still,
 		notify:         cfg.Notify,
 	}
@@ -414,6 +441,7 @@ func (m *Model) toggleHidden(pr gh.PR) {
 		m.setFlash(m.s.Unhidden)
 	} else {
 		hidden[pr.Key()] = pr.UpdatedAt
+		m.lastHidden = pr.Key()
 		m.setFlash(m.s.Hidden)
 	}
 	m.hidden = hidden
@@ -504,6 +532,8 @@ func (m *Model) recompute() {
 		})
 	}
 
+	m.foldAway()
+
 	// When the selection is gone, its place in the list is the next best
 	// thing to stay at.
 	m.cursor = previous
@@ -517,21 +547,6 @@ func (m *Model) recompute() {
 	}
 	m.clampCursor()
 	m.syncDetail()
-}
-
-// clampCursor keeps the cursor and the scroll offset inside the list.
-func (m *Model) clampCursor() {
-	if len(m.visible) == 0 {
-		m.cursor, m.offset = 0, 0
-		return
-	}
-	m.cursor = min(max(m.cursor, 0), len(m.visible)-1)
-
-	rows := m.metrics().rows
-	around := min(scrollMargin, (rows-1)/2)
-	m.offset = min(m.offset, m.cursor-around)
-	m.offset = max(m.offset, m.cursor-rows+1+around)
-	m.offset = min(max(m.offset, 0), max(len(m.visible)-rows, 0))
 }
 
 // syncDetail refreshes the detail viewport when the selection changes. The
@@ -633,11 +648,11 @@ func (m Model) nextFetchIn() time.Duration {
 type metrics struct {
 	innerW int
 	// bodyH is every row between the header and the footer, and listH the
-	// ones the list gets.
+	// ones the list gets. The detail pane's size includes its frame.
 	bodyH, listH, detailH int
 	listW, detailW        int
-	rowLines              int
-	rows                  int
+	// rows is how many pull requests fit when no headings are in the way.
+	rows int
 
 	// At most one of these is set, and only with the detail pane open: it is
 	// beside the list, below it, or instead of it.
@@ -645,6 +660,13 @@ type metrics struct {
 	stackDetail bool
 	fullDetail  bool
 }
+
+// splitGap is what separates the list from the detail pane beside it.
+const splitGap = 1
+
+// paneW and paneH are the room inside the detail pane's frame.
+func (mt metrics) paneW() int { return max(mt.detailW-4, 10) }
+func (mt metrics) paneH() int { return max(mt.detailH-2, 1) }
 
 // metrics computes the layout. It is a pure function of the model so that
 // Update (which clamps scrolling) and View (which draws) can never disagree
@@ -658,34 +680,27 @@ func (m Model) metrics() metrics {
 	case !m.detailOpen:
 	case mt.innerW >= sideBySideWidth:
 		mt.splitDetail = true
-		mt.detailW = mt.innerW * 45 / 100
-		mt.listW = mt.innerW - mt.detailW - 3
-		// Beside the list it also gets the row the column names take.
-		mt.detailH = mt.bodyH + 1
+		mt.detailW = mt.innerW * 48 / 100
+		mt.listW = mt.innerW - mt.detailW - splitGap
+		mt.detailH = mt.bodyH
 	case mt.bodyH >= stackedHeight:
 		mt.stackDetail = true
 		mt.listH = mt.bodyH * 2 / 5
-		mt.detailH = mt.bodyH - mt.listH - 1
+		mt.detailH = mt.bodyH - mt.listH
 		mt.detailW = mt.innerW
 	default:
 		mt.fullDetail = true
 		mt.detailH, mt.detailW = mt.bodyH, mt.innerW
 		mt.listW = 0
 	}
-
-	mt.rowLines = compactRowLines
-	if m.cozy {
-		mt.rowLines = cozyRowLines
-	}
-	// The last row needs no gap below it.
-	mt.rows = max((mt.listH+mt.rowLines-m.rowHeight())/mt.rowLines, 1)
+	mt.rows = max(mt.listH/m.rowHeight(), 1)
 	return mt
 }
 
-// rowHeight is how many lines a row takes without the gap below it.
+// rowHeight is how many lines a row takes.
 func (m Model) rowHeight() int {
 	if m.cozy {
-		return cozyRowLines - 1
+		return cozyRowLines
 	}
 	return compactRowLines
 }

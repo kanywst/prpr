@@ -147,7 +147,8 @@ func run(args []string) error {
 		Issues:         cfg.Issues,
 		Sort:           cfg.Sort,
 		Cozy:           cfg.Density == "cozy",
-		TextIcons:      cfg.Icons == "text",
+		Icons:          cfg.Icons,
+		Preview:        cfg.Preview,
 		Still:          !cfg.Motion,
 		Notify:         cfg.Notify,
 	}
