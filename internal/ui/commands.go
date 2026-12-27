@@ -2,8 +2,10 @@ package ui
 
 import (
 	"context"
+	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -12,6 +14,7 @@ import (
 	"github.com/kanywst/prpr/internal/browser"
 	"github.com/kanywst/prpr/internal/cache"
 	"github.com/kanywst/prpr/internal/gh"
+	"github.com/kanywst/prpr/internal/state"
 )
 
 // ownersMsg carries the result of owner discovery.
@@ -52,7 +55,41 @@ type goneMsg struct {
 // noticeMsg is a transient status line, used for things like "copied".
 type noticeMsg struct{ text string }
 
-// tickMsg drives the countdown, the farewell animation, and the check for
+// settleMsg says the cursor was put on a pull request a moment ago.
+type settleMsg struct{ key string }
+
+// settleCmd reports back once the cursor has had time to rest on key.
+func settleCmd(key string) tea.Cmd {
+	return tea.Tick(settleDelay, func(time.Time) tea.Msg { return settleMsg{key} })
+}
+
+// shownMsg says the detail pane has shown a pull request for a moment. Unlike
+// settleMsg it does not mean that the user put the cursor there.
+type shownMsg struct{ key string }
+
+func shownCmd(key string) tea.Cmd {
+	return tea.Tick(settleDelay, func(time.Time) tea.Msg { return shownMsg{key} })
+}
+
+// extraMsg carries what was fetched for the detail pane.
+type extraMsg struct {
+	key   string
+	extra extra
+}
+
+// extraCmd fetches what the detail pane shows beyond the row.
+func (m Model) extraCmd(pr gh.PR) tea.Cmd {
+	fetcher, timeout := m.fetcher, m.timeout
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+
+		d, err := fetcher.Detail(ctx, pr.Repo, pr.Number)
+		return extraMsg{key: pr.Key(), extra: extra{detail: d, err: err, updated: pr.UpdatedAt, check: pr.Check}}
+	}
+}
+
+// tickMsg drives the refresh age, the farewell animation, and the check for
 // whether an automatic refresh is due.
 type tickMsg time.Time
 
@@ -82,8 +119,14 @@ func (m Model) discoverOwnersCmd() tea.Cmd {
 		case err != nil:
 			return errMsg{err}
 		}
-		return ownersMsg{me: me, owners: withoutExcluded(append([]string{me}, orgs...), exclude)}
+		return ownersMsg{me: me, owners: DiscoveredOwners(me, orgs, exclude)}
 	}
+}
+
+// DiscoveredOwners is who to watch when nothing pins the owners: the viewer,
+// then every org they belong to, less the excluded ones.
+func DiscoveredOwners(me string, orgs, exclude []string) []string {
+	return withoutExcluded(append([]string{me}, orgs...), exclude)
 }
 
 // withoutExcluded drops the excluded owners, ignoring case as GitHub does.
@@ -174,7 +217,7 @@ func (m Model) stateCmd(pr gh.PR, capped, carried bool) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 
-		state, err := fetcher.State(ctx, pr.Repo, pr.Number)
+		ended, err := fetcher.State(ctx, pr.Repo, pr.Number)
 		if err != nil {
 			// A disappearance we cannot explain is still worth waving at, and
 			// is not worth interrupting the user with an error. It is not
@@ -182,7 +225,7 @@ func (m Model) stateCmd(pr gh.PR, capped, carried bool) tea.Cmd {
 			// open, and this one's state is unknown.
 			return goneMsg{pr: pr, state: gh.StateOpen, carried: carried}
 		}
-		return goneMsg{pr: pr, state: state, capped: capped, carried: carried}
+		return goneMsg{pr: pr, state: ended, capped: capped, carried: carried}
 	}
 }
 
@@ -202,13 +245,52 @@ func (m Model) openCmd(url string) tea.Cmd {
 	}
 }
 
-// copyCmd puts a pull request URL on the system clipboard.
-func (m Model) copyCmd(url string) tea.Cmd {
-	copied, failed := m.s.CopiedURL, m.s.ClipboardFailed
+// writeClipboard is the system clipboard. Tests stand in one that fails.
+var writeClipboard = clipboard.WriteAll
+
+// copyTextCmd puts text on the system clipboard, or, where there is none to
+// reach (over SSH, say), asks the terminal to put it on its own. A terminal
+// does not answer whether it did, so that notice promises less.
+func (m Model) copyTextCmd(text, copied string) tea.Cmd {
+	sent := m.s.ClipboardSent
 	return func() tea.Msg {
-		if err := clipboard.WriteAll(url); err != nil {
+		if os.Getenv("SSH_TTY") == "" && writeClipboard(text) == nil {
+			return noticeMsg{copied}
+		}
+		return tea.BatchMsg{tea.SetClipboard(text), func() tea.Msg { return noticeMsg{sent} }}
+	}
+}
+
+// saveOrder keeps saves, which run side by side, from putting an older state
+// over a newer one. issued is only touched from Update.
+type saveOrder struct {
+	issued  int
+	mu      sync.Mutex
+	written int
+}
+
+// saveStateCmd stores the hidden and finished pull requests for the next run.
+// Unlike the cache, losing them loses something, so a failure is reported.
+func (m Model) saveStateCmd() tea.Cmd {
+	if m.saveState == nil {
+		return nil
+	}
+	save, failed := m.saveState, m.s.StateNotSaved
+	// All are replaced, never changed in place, so sharing them is safe.
+	st := state.State{Hidden: m.hidden, Pinned: m.pinned, Done: m.done}
+	order := m.saves
+	order.issued++
+	n := order.issued
+	return func() tea.Msg {
+		order.mu.Lock()
+		defer order.mu.Unlock()
+		if n < order.written {
+			return nil
+		}
+		order.written = n
+		if err := save(st); err != nil {
 			return noticeMsg{failed}
 		}
-		return noticeMsg{copied}
+		return nil
 	}
 }

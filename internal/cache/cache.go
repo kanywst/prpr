@@ -10,12 +10,13 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/kanywst/prpr/internal/atomicfile"
 	"github.com/kanywst/prpr/internal/gh"
 )
 
 // version is bumped whenever Snapshot changes shape. A file written by
 // another version is ignored rather than half-read.
-const version = 1
+const version = 2
 
 // Snapshot is one completed refresh, as it is kept between runs.
 type Snapshot struct {
@@ -67,23 +68,7 @@ func Save(path string, s Snapshot) error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("could not create the cache directory: %w", err)
-	}
-	tmp, err := os.CreateTemp(dir, ".cache-*.json")
-	if err != nil {
-		return fmt.Errorf("could not write the cache: %w", err)
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return fmt.Errorf("could not write the cache: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("could not write the cache: %w", err)
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
+	if err := atomicfile.Write(path, data); err != nil {
 		return fmt.Errorf("could not write the cache: %w", err)
 	}
 	return nil

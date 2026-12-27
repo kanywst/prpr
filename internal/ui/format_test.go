@@ -37,18 +37,22 @@ func TestHumanAge(t *testing.T) {
 	}
 }
 
-func TestCheckIconDraftWins(t *testing.T) {
-	if got := checkIcon(gh.CheckSuccess, true); got != "📝" {
-		t.Errorf("draft PR icon = %q, want 📝", got)
+func TestADraftStillShowsItsChecks(t *testing.T) {
+	pr := gh.PR{IsDraft: true, Check: gh.CheckFailure, Review: gh.ReviewRequired}
+	if got, want := kindIcon(pr), "🔴"+draftIcon; got != want {
+		t.Errorf("kindIcon(red draft) = %q, want %q", got, want)
 	}
-	if got := checkIcon(gh.CheckFailure, false); got != "🔴" {
-		t.Errorf("failing PR icon = %q, want 🔴", got)
-	}
-	if got := checkIcon(gh.CheckNone, false); got != "⚪" {
-		t.Errorf("no-checks PR icon = %q, want ⚪", got)
-	}
-	if got := checkIcon(gh.Check("SOMETHING_NEW"), false); got != "⚪" {
-		t.Errorf("unknown check state icon = %q, want ⚪", got)
+}
+
+func TestTextIconsCoverEveryGlyph(t *testing.T) {
+	for _, c := range []gh.Check{gh.CheckNone, gh.CheckSuccess, gh.CheckPending, gh.CheckFailure} {
+		for _, r := range []gh.Review{gh.ReviewApproved, gh.ReviewChanges, gh.ReviewRequired} {
+			for i, icon := range stateIcons(gh.PR{Check: c, Review: r, Mergeable: gh.MergeableConflict}, true) {
+				if icon == "" || ansi.StringWidth(icon) >= iconWidth {
+					t.Errorf("text icon %d for %q/%q = %q", i, c, r, icon)
+				}
+			}
+		}
 	}
 }
 
@@ -194,7 +198,7 @@ func TestKindIconShowsAConflict(t *testing.T) {
 		t.Errorf("kindIcon(conflict) = %q, want %q", got, want)
 	}
 	pr.IsDraft = true
-	if got, want := kindIcon(pr), "📝✅"+conflictIcon; got != want {
+	if got, want := kindIcon(pr), "🟢📝"+conflictIcon; got != want {
 		t.Errorf("kindIcon(draft conflict) = %q, want %q", got, want)
 	}
 }

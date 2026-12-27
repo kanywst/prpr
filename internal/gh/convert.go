@@ -1,6 +1,11 @@
 package gh
 
-import "time"
+import (
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
+)
 
 // toPR converts a raw search hit into a PR.
 //
@@ -14,9 +19,10 @@ func (n searchNode) toPR() (PR, bool) {
 	}
 
 	pr := PR{
+		ID:           n.ID,
 		Number:       n.Number,
-		Title:        n.Title,
-		Body:         n.BodyText,
+		Title:        clean(n.Title, false),
+		Body:         clean(n.Body, true),
 		URL:          n.URL,
 		Repo:         n.Repository.NameWithOwner,
 		IsIssue:      n.Typename == "Issue",
@@ -27,8 +33,12 @@ func (n searchNode) toPR() (PR, bool) {
 		Deletions:    n.Deletions,
 		ChangedFiles: n.ChangedFiles,
 		Comments:     n.Comments.TotalCount,
-		HeadRef:      n.HeadRefName,
-		BaseRef:      n.BaseRefName,
+		HeadRef:      clean(n.HeadRefName, false),
+		BaseRef:      clean(n.BaseRefName, false),
+		Queued:       n.MergeQueueEntry != nil,
+		AutoMerge:    n.AutoMergeRequest != nil,
+		FromFork:     n.IsCrossRepository,
+		FromDefault:  n.Repository.DefaultBranchRef != nil && n.Repository.DefaultBranchRef.Name == n.HeadRefName,
 	}
 
 	if n.Author != nil {
@@ -42,14 +52,31 @@ func (n searchNode) toPR() (PR, bool) {
 	case MergeableClean, MergeableConflict:
 		pr.Mergeable = m
 	}
-	if len(n.Commits.Nodes) > 0 {
-		if rollup := n.Commits.Nodes[0].Commit.StatusCheckRollup; rollup != nil {
-			pr.Check = Check(rollup.State)
+	if q := n.MergeQueueEntry; q != nil {
+		pr.QueuePosition = q.Position
+		pr.QueueFailed = q.State == "UNMERGEABLE"
+	}
+	if rollup := n.StatusCheckRollup; rollup != nil {
+		pr.Check = Check(rollup.State)
+		pr.Checks = rollup.Contexts.tally()
+	}
+	switch n.Repository.ViewerPermission {
+	case "ADMIN", "MAINTAIN", "WRITE":
+		pr.CanMerge = true
+	}
+	for _, t := range n.ReviewThreads.Nodes {
+		if !t.IsResolved {
+			pr.Threads++
 		}
+	}
+	// A review still being written is no verdict yet.
+	if r := n.ViewerLatestReview; r != nil && r.State != "PENDING" {
+		pr.MyReview = Review(r.State)
+		pr.MyReviewStale = r.Commit != nil && n.HeadRefOid != "" && r.Commit.Oid != n.HeadRefOid
 	}
 	for _, l := range n.Labels.Nodes {
 		if l.Name != "" {
-			pr.Labels = append(pr.Labels, l.Name)
+			pr.Labels = append(pr.Labels, clean(l.Name, false))
 		}
 	}
 	for _, a := range n.Assignees.Nodes {
@@ -87,4 +114,48 @@ func parseTime(s string) time.Time {
 		return time.Time{}
 	}
 	return t
+}
+
+// tally sorts the per-state counts into what a reader wants to know. Skipped,
+// neutral and stale checks are nobody's concern and are left out, so "3/8"
+// moves only with checks that matter.
+func (c checkCounts) tally() Checks {
+	var out Checks
+	for _, group := range [][]stateCount{c.CheckRuns, c.Statuses} {
+		for _, s := range group {
+			switch s.State {
+			case "SUCCESS":
+				out.Passed += s.Count
+			case "FAILURE", "ERROR", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED",
+				"CANCELLED": //nolint:misspell // GitHub spells it this way.
+				out.Failed += s.Count
+			case "PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS", "WAITING":
+				out.Running += s.Count
+			}
+		}
+	}
+	return out
+}
+
+// clean drops escape sequences and control characters from text strangers
+// wrote. Anyone can open a pull request, and its title must not be able to
+// recolor or rewrite the terminal it is listed in. Multi-line text keeps its
+// newlines and tabs.
+func clean(s string, multiline bool) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\t':
+			if multiline {
+				return r
+			}
+			return ' '
+		case r < 0x20, r >= 0x7f && r < 0xa0:
+			return -1
+		// Bidirectional overrides reorder what surrounds them.
+		case r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
+			return -1
+		default:
+			return r
+		}
+	}, ansi.Strip(s))
 }

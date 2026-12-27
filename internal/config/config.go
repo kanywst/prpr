@@ -11,6 +11,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -39,12 +41,26 @@ type Config struct {
 	// ReviewRequests adds the PRs asking for your review anywhere, not just
 	// under the owners.
 	ReviewRequests bool `yaml:"review_requests"`
+	// TeamReviews adds the PRs asking one of your teams for a review. Off by
+	// default: in a large org that is a lot of them, and one more search.
+	TeamReviews bool `yaml:"team_reviews"`
 	// Issues adds open issues to the list, searched the same way as pull
 	// requests. Off by default: it doubles the searches every refresh runs.
 	Issues bool `yaml:"issues"`
 	// Cache keeps the last list on disk, so the next start shows it at once
 	// while the first refresh is in flight.
 	Cache bool `yaml:"cache"`
+	// Sort is the order the list starts in: next, updated, oldest or repo.
+	Sort string `yaml:"sort"`
+	// Density is compact, one line per pull request, or cozy, two and a gap.
+	Density string `yaml:"density"`
+	// Icons is emoji or text. Text tells states apart by shape alone.
+	Icons string `yaml:"icons"`
+	// Motion animates the spinner and the farewells.
+	Motion bool `yaml:"motion"`
+	// Notify sends a desktop notification when a pull request becomes yours
+	// to act on, and keeps polling slowly while the terminal has no focus.
+	Notify bool `yaml:"notify"`
 }
 
 // Default is the configuration prpr runs with when nothing overrides it.
@@ -56,6 +72,10 @@ func Default() Config {
 		Authored:       true,
 		ReviewRequests: true,
 		Cache:          true,
+		Sort:           "next",
+		Density:        "compact",
+		Icons:          "emoji",
+		Motion:         true,
 	}
 }
 
@@ -133,6 +153,18 @@ func (c Config) Validate() error {
 	}
 	if c.Timeout <= 0 {
 		return fmt.Errorf("timeout must be positive (got %s)", c.Timeout)
+	}
+	for _, choice := range []struct {
+		key, got string
+		allowed  []string
+	}{
+		{"sort", c.Sort, []string{"next", "updated", "oldest", "repo"}},
+		{"density", c.Density, []string{"compact", "cozy"}},
+		{"icons", c.Icons, []string{"emoji", "text"}},
+	} {
+		if !slices.Contains(choice.allowed, choice.got) {
+			return fmt.Errorf("%s must be one of %s (got %q)", choice.key, strings.Join(choice.allowed, ", "), choice.got)
+		}
 	}
 	return nil
 }

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +30,15 @@ func humanAge(d time.Duration, s Strings) string {
 	}
 }
 
+// shortAge is humanAge in at most five cells, for the age column. The units
+// are the same in every language: a translated one does not fit.
+func shortAge(d time.Duration) string {
+	if d < time.Minute {
+		return "now"
+	}
+	return humanAge(d, english)
+}
+
 // issueIcon marks an issue in the list, where a pull request shows its check
 // and review state instead. It is deliberately not one of the colored circles
 // those use, so an issue never reads as a check result.
@@ -42,17 +52,59 @@ const arrivedIcon = "🆕"
 // it was on the list: its CI finished, say, or a reviewer approved it.
 const changedIcon = "🔔"
 
+// hiddenIcon marks a pull request the user hid, while hidden ones are shown.
+const hiddenIcon = "🙈"
+
+// pinnedIcon marks a pull request the user keeps on top.
+const pinnedIcon = "📌"
+
 // conflictIcon marks a pull request that no longer merges cleanly into its
 // base, which the check and review glyphs alone would not tell you.
 const conflictIcon = "💥"
 
-// kindIcon is the glyphs at the head of a row: the ticket for an issue, and
-// the check, review and conflict state for a pull request.
+// draftIcon marks a draft, in the place a review decision would take: nobody
+// has been asked to decide yet.
+const draftIcon = "📝"
+
+// kindIcon is the glyphs at the head of a row run together: the ticket for an
+// issue, and the check, review and conflict state for a pull request. The row
+// spreads the same glyphs over columns; this is what a change is judged by.
 func kindIcon(pr gh.PR) string {
+	return strings.Join(slices.DeleteFunc(stateIcons(pr, false), func(s string) bool { return s == "" }), "")
+}
+
+// iconSlots is how many state columns stateIcons fills.
+const iconSlots = 3
+
+// stateIcons is the check, review and conflict glyph of a row, "" where there
+// is nothing to say. The text set tells every state apart by shape, for
+// terminals, fonts and eyes that the colored circles do not serve.
+func stateIcons(pr gh.PR, text bool) []string {
 	if pr.IsIssue {
-		return issueIcon
+		if text {
+			return []string{"i", "", ""}
+		}
+		return []string{issueIcon, "", ""}
 	}
-	return checkIcon(pr.Check, pr.IsDraft) + reviewIcon(pr.Review) + mergeIcon(pr)
+	review := reviewIcon(pr.Review)
+	if pr.IsDraft {
+		review = draftIcon
+	}
+	icons := []string{checkIcon(pr.Check), review, mergeIcon(pr)}
+	if text {
+		for i, icon := range icons {
+			icons[i] = textIcons[icon]
+		}
+	}
+	return icons
+}
+
+// textIcons is the plain counterpart of each state glyph.
+var textIcons = map[string]string{
+	"🟢": "✓", "🟡": "~", "🔴": "✗", "⚪": "-",
+	"✅": "ok", "🔁": "ch", "👀": "rv", draftIcon: "dr",
+	conflictIcon: "!",
+	arrivedIcon:  "+", changedIcon: "*", hiddenIcon: "h", pinnedIcon: "^",
 }
 
 // mergeIcon is the conflict glyph, or "" for a pull request that merges
@@ -64,12 +116,8 @@ func mergeIcon(pr gh.PR) string {
 	return ""
 }
 
-// checkIcon maps a rolled-up CI state to a single glyph. Draft wins over the
-// check state: a draft's checks are not what you are scanning the list for.
-func checkIcon(c gh.Check, isDraft bool) string {
-	if isDraft {
-		return "📝"
-	}
+// checkIcon maps a rolled-up CI state to a single glyph.
+func checkIcon(c gh.Check) string {
 	switch c {
 	case gh.CheckSuccess:
 		return "🟢"
@@ -77,18 +125,13 @@ func checkIcon(c gh.Check, isDraft bool) string {
 		return "🟡"
 	case gh.CheckFailure, gh.CheckError:
 		return "🔴"
-	case gh.CheckNone:
-		return "⚪"
 	default:
 		return "⚪"
 	}
 }
 
 // checkWord spells out a rolled-up CI state.
-func checkWord(c gh.Check, isDraft bool, s Strings) string {
-	if isDraft {
-		return s.CheckDraft
-	}
+func checkWord(c gh.Check, s Strings) string {
 	switch c {
 	case gh.CheckSuccess:
 		return s.CheckPass
@@ -146,76 +189,6 @@ func stateWord(st gh.State, s Strings) (icon, word string) {
 	}
 }
 
-// matchesFilter reports whether a pull request matches a filter query. The
-// query is matched case-insensitively against every field a person is likely
-// to type: title, repo, author, number (with or without "#"), and labels. A
-// term naming a state, like is:failing, matches its state as well.
-func matchesFilter(pr gh.PR, query string) bool {
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
-		return true
-	}
-	fields := []string{
-		strings.ToLower(pr.Title),
-		strings.ToLower(pr.Repo),
-		strings.ToLower(pr.Author),
-		"#" + strconv.Itoa(pr.Number),
-		strconv.Itoa(pr.Number),
-	}
-	for _, l := range pr.Labels {
-		fields = append(fields, strings.ToLower(l))
-	}
-	// Every whitespace-separated term must match somewhere, so "kt api" narrows
-	// rather than widens.
-	for _, term := range strings.Fields(q) {
-		if state, ok := strings.CutPrefix(term, "is:"); ok && matchesState(pr, state) {
-			continue
-		}
-		hit := false
-		for _, f := range fields {
-			if strings.Contains(f, term) {
-				hit = true
-				break
-			}
-		}
-		if !hit {
-			return false
-		}
-	}
-	return true
-}
-
-// stateFilters are the words "is:" takes, one per state the row has an icon
-// for. A draft's checks count even though its icon hides them.
-var stateFilters = []struct {
-	word string
-	keep func(gh.PR) bool
-}{
-	{"passing", func(p gh.PR) bool { return p.Check == gh.CheckSuccess }},
-	{"running", func(p gh.PR) bool { return p.Check == gh.CheckPending || p.Check == gh.CheckExpected }},
-	{"failing", func(p gh.PR) bool { return p.Check == gh.CheckFailure || p.Check == gh.CheckError }},
-	{"approved", func(p gh.PR) bool { return p.Review == gh.ReviewApproved }},
-	{"changes", func(p gh.PR) bool { return p.Review == gh.ReviewChanges }},
-	{"review", func(p gh.PR) bool { return p.Review == gh.ReviewRequired }},
-	{"conflict", gh.PR.Conflicts},
-	{"draft", func(p gh.PR) bool { return p.IsDraft }},
-}
-
-// matchesState reports whether a pull request is in the state the start of a
-// word names. A prefix is enough, and an empty one matches everything, so the
-// list narrows while the word is being typed instead of blinking empty.
-func matchesState(pr gh.PR, prefix string) bool {
-	if prefix == "" {
-		return true
-	}
-	for _, f := range stateFilters {
-		if strings.HasPrefix(f.word, prefix) && f.keep(pr) {
-			return true
-		}
-	}
-	return false
-}
-
 // truncate shortens s to width display cells, appending an ellipsis when it
 // had to cut. It is ANSI- and wide-rune-aware.
 func truncate(s string, width int) string {
@@ -239,4 +212,18 @@ func pad(s string, width int) string {
 		return s
 	}
 	return s + strings.Repeat(" ", gap)
+}
+
+// compact shortens a count to at most four cells: 942, 1.2k, 21k, 1.4M.
+func compact(n int) string {
+	switch {
+	case n < 1000:
+		return strconv.Itoa(n)
+	case n < 9950:
+		return fmt.Sprintf("%.1fk", float64(n)/1000)
+	case n < 999_500:
+		return fmt.Sprintf("%.0fk", float64(n)/1000)
+	default:
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	}
 }

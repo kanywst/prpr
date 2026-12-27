@@ -32,6 +32,8 @@ const (
 	prprRepo = "kanywst/prpr"
 	// alice is the busiest fixture teammate.
 	alice = "alice"
+	// carol reviews what alice does not.
+	carol = "carol"
 	// enhancement is the most common fixture label.
 	enhancement = "enhancement"
 )
@@ -48,7 +50,7 @@ func New() *Fetcher {
 
 // Viewer returns the fictional account the fixtures belong to.
 func (f *Fetcher) Viewer(ctx context.Context) (login string, orgs []string, err error) {
-	if err := sleep(ctx, latency); err != nil {
+	if err := pause(ctx); err != nil {
 		return "", nil, err
 	}
 	return viewer, []string{"0-draft"}, nil
@@ -57,11 +59,11 @@ func (f *Fetcher) Viewer(ctx context.Context) (login string, orgs []string, err 
 // Search returns the fixture list, dropping one pull request once the
 // recording has been running long enough for the merge to land on camera.
 func (f *Fetcher) Search(ctx context.Context, scopes []gh.Scope) (gh.Result, error) {
-	if err := sleep(ctx, latency); err != nil {
+	if err := pause(ctx); err != nil {
 		return gh.Result{}, err
 	}
 
-	all := fixtures(time.Now())
+	all := fixtures(f.started)
 	res := gh.Result{Outcomes: make([]gh.Outcome, 0, len(scopes))}
 	issues := false
 	for _, s := range scopes {
@@ -89,16 +91,43 @@ func (f *Fetcher) Search(ctx context.Context, scopes []gh.Scope) (gh.Result, err
 // State reports every vanished pull request as merged, which is the outcome
 // worth showing.
 func (f *Fetcher) State(ctx context.Context, _ string, _ int) (gh.State, error) {
-	if err := sleep(ctx, latency); err != nil {
+	if err := pause(ctx); err != nil {
 		return "", err
 	}
 	return gh.StateMerged, nil
 }
 
-// sleep waits, or gives up early if the caller's context does.
-func sleep(ctx context.Context, d time.Duration) error {
+// Detail returns the canned remainder of a fixture.
+func (f *Fetcher) Detail(ctx context.Context, repo string, number int) (gh.Detail, error) {
+	if err := pause(ctx); err != nil {
+		return gh.Detail{}, err
+	}
+	return details(f.started)[gh.PR{Repo: repo, Number: number}.Key()], nil
+}
+
+// details is what the detail pane shows beyond the row, by key.
+func details(now time.Time) map[string]gh.Detail {
+	return map[string]gh.Detail{
+		"0-draft/api#128": {
+			Verdicts: []gh.Verdict{{Login: alice, State: gh.ReviewApproved}},
+			Closes:   []gh.LinkedIssue{{Number: 140, Title: "rate limiter ignores the Retry-After header"}},
+			Recent:   []gh.Comment{{Author: alice, Body: "Ship it.", At: now.Add(-2 * time.Hour)}},
+		},
+		"0-draft/api#129": {
+			Failing: []gh.FailedCheck{{Name: "test (race)", URL: "https://github.com/0-draft/api/actions"}},
+		},
+		"0-draft/worker#64": {
+			Failing:  []gh.FailedCheck{{Name: "test (race)", URL: "https://github.com/0-draft/worker/actions"}},
+			Verdicts: []gh.Verdict{{Login: carol, State: gh.ReviewChanges}},
+			Recent:   []gh.Comment{{Author: carol, Body: "The jitter can go negative here.", At: now.Add(-26 * time.Hour)}},
+		},
+	}
+}
+
+// pause waits as long as GitHub might, or gives up early if the caller's context does.
+func pause(ctx context.Context) error {
 	select {
-	case <-time.After(d):
+	case <-time.After(latency):
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
@@ -121,6 +150,19 @@ func fixtures(now time.Time) []gh.PR {
 			Body: "Adds a token-bucket limiter in front of the public endpoints. " +
 				"The bucket is per API token rather than per IP, so a shared NAT does " +
 				"not take down a whole office.",
+		},
+		{
+			// Stacked on #128, with red checks of its own.
+			Number: 129, Title: "api: send Retry-After when a token runs dry",
+			Repo: apiRepo, Author: viewer,
+			Check: gh.CheckFailure, Checks: gh.Checks{Passed: 7, Failed: 1},
+			Additions: 37, Deletions: 4, ChangedFiles: 2, Comments: 1,
+			HeadRef: "feat/retry-after", BaseRef: "feat/rate-limiter",
+			Labels:    []string{"api"},
+			UpdatedAt: now.Add(-90 * time.Minute), CreatedAt: now.Add(-26 * time.Hour),
+			URL: "https://github.com/0-draft/api/pull/129",
+			Body: "Builds on the limiter:\n\n- `429` responses carry `Retry-After`\n- the value is the time to the **next token**, " +
+				"not to a full bucket\n\n```go\nw.Header().Set(\"Retry-After\", wait)\n```",
 		},
 		{
 			Number: 127, Title: "fix: nil deref when the request body is empty",
@@ -168,7 +210,7 @@ func fixtures(now time.Time) []gh.PR {
 		},
 		{
 			Number: 9, Title: "feat: remember the selected tab between runs",
-			Repo: prprRepo, Author: "carol",
+			Repo: prprRepo, Author: carol,
 			Check: gh.CheckSuccess, Review: gh.ReviewRequired,
 			Reviewers: []string{viewer},
 			Additions: 58, Deletions: 6, ChangedFiles: 4, Comments: 2,
@@ -209,7 +251,7 @@ func fixtures(now time.Time) []gh.PR {
 		},
 		{
 			Number: 20, Title: "idea: a compact one-line layout",
-			Repo: prprRepo, Author: "carol", IsIssue: true, Comments: 1,
+			Repo: prprRepo, Author: carol, IsIssue: true, Comments: 1,
 			Labels:    []string{enhancement},
 			UpdatedAt: now.Add(-6 * 24 * time.Hour), CreatedAt: now.Add(-6 * 24 * time.Hour),
 			URL: "https://github.com/kanywst/prpr/issues/20",
@@ -226,6 +268,11 @@ func fixtures(now time.Time) []gh.PR {
 		},
 	}
 
+	for i := range prs {
+		// Everything but the outside contribution is in a repository the
+		// viewer can merge in.
+		prs[i].CanMerge = prs[i].Owner() == viewer || prs[i].Owner() == "0-draft"
+	}
 	gh.SortPRs(prs)
 	return prs
 }

@@ -103,7 +103,6 @@ type Strings struct {
 	OpenedInBrowser string
 	BrowserFailed   string
 	CopiedURL       string
-	ClipboardFailed string
 	IssueNoChecks   string
 
 	WarnFailed string // one %s: the scopes that could not be searched
@@ -141,6 +140,79 @@ type Strings struct {
 	// row. The default, most recently updated first, has no label.
 	SortOldest string
 	SortRepo   string
+
+	TabDone           string
+	EmptyDone         string
+	NextReview        string
+	NextReReview      string
+	NextAssigned      string
+	NextFixChecks     string
+	NextRebase        string
+	NextAddress       string
+	NextThreads       string
+	NextMerge         string
+	NextLanding       string
+	NextChecks        string
+	NextReviewers     string
+	NextStacked       string
+	NextMaintainer    string
+	NextAuthor        string
+	NextDraft         string
+	DoneMerged        string
+	DoneClosed        string
+	TurnReview        string
+	TurnFix           string
+	TurnMerge         string
+	TurnNone          string
+	TurnTitle         string
+	ColNext           string
+	ColTitle          string
+	ColAuthor         string
+	ColDiff           string
+	ColComments       string
+	ColRepo           string
+	ColAge            string
+	DetailNext        string
+	DetailStack       string
+	DetailThreads     string
+	DetailCloses      string
+	DetailFailing     string
+	DetailRecent      string
+	DetailBlocked     string
+	DetailBehind      string
+	DetailLoading     string
+	DetailUnavailable string
+	Hidden            string
+	Unhidden          string
+	HiddenCount       string
+	CopiedBranch      string
+	ClipboardSent     string
+	IssueNoBranch     string
+	StateNotSaved     string
+	WarnQuota         string
+	NotifyMany        string
+	HelpCopyBranch    string
+	HelpHide          string
+	HelpShowHidden    string
+	HelpDensity       string
+	HelpComplete      string
+	HelpTitle         string
+	LegendTitle       string
+	LegendFilters     string
+	LegendNew         string
+	LegendChanged     string
+	LegendHidden      string
+	SortNext          string
+	SortUpdated       string
+	AgeSec            string // one %d
+	HelpGoToTab       string
+	NextBlocked       string
+	HelpPin           string
+	Pinned            string
+	Unpinned          string
+	LegendPinned      string
+	DetailQueue       string
+	QueuePosition     string
 }
 
 // Catalog returns the strings for a language.
@@ -221,40 +293,111 @@ var english = Strings{
 	OpenedInBrowser: "opened in the browser",
 	BrowserFailed:   "the browser could not be opened",
 	CopiedURL:       "URL copied",
-	ClipboardFailed: "the clipboard was not available",
 	IssueNoChecks:   "an issue has no checks",
 
 	WarnFailed:  "⚠ skipped %s",
 	WarnCapped:  "⚠ %s: %d of %d",
 	WarnPartial: "⚠ some of %s hidden",
 
-	FilterPlaceholder: "title / repo / author / #number / is:failing",
+	FilterPlaceholder: "title, repo, author, #number, is:ready, -is:draft",
 
-	HelpUp:          "up",
-	HelpDown:        "down",
-	HelpTop:         "top",
-	HelpBottom:      "bottom",
-	HelpPageUp:      "page up",
-	HelpPageDown:    "page down",
-	HelpNextTab:     "next tab",
-	HelpPrevTab:     "previous tab",
-	HelpOpen:        "open in browser",
-	HelpChecks:      "open checks",
-	HelpDetail:      "detail",
-	HelpDetailUp:    "detail up",
-	HelpDetailDown:  "detail down",
-	HelpCopy:        "copy URL",
-	HelpRefresh:     "refresh",
-	HelpSort:        "sort",
-	HelpFilter:      "filter",
-	HelpClearFilter: "clear filter",
-	HelpHelp:        "help",
-	HelpSuspend:     "suspend",
-	HelpQuit:        "quit",
-	HelpAccept:      "apply",
-	HelpCancel:      "cancel",
-	SortOldest:      "oldest first",
-	SortRepo:        "by repository",
+	HelpUp:            "up",
+	HelpDown:          "down",
+	HelpTop:           "top",
+	HelpBottom:        "bottom",
+	HelpPageUp:        "page up",
+	HelpPageDown:      "page down",
+	HelpNextTab:       "next tab",
+	HelpPrevTab:       "previous tab",
+	HelpOpen:          "open",
+	HelpChecks:        "checks",
+	HelpDetail:        "detail",
+	HelpDetailUp:      "detail up",
+	HelpDetailDown:    "detail down",
+	HelpCopy:          "copy URL",
+	HelpRefresh:       "refresh",
+	HelpSort:          "sort",
+	HelpFilter:        "filter",
+	HelpClearFilter:   "clear filter",
+	HelpHelp:          "help",
+	HelpSuspend:       "suspend",
+	HelpQuit:          "quit",
+	HelpAccept:        "apply",
+	HelpCancel:        "cancel",
+	SortOldest:        "oldest first",
+	SortRepo:          "by repository",
+	TabDone:           "done",
+	EmptyDone:         "nothing has landed while prpr was watching, yet",
+	NextReview:        "review",
+	NextReReview:      "re-review",
+	NextAssigned:      "assigned",
+	NextFixChecks:     "fix checks",
+	NextRebase:        "rebase",
+	NextAddress:       "address",
+	NextThreads:       "threads",
+	NextMerge:         "merge",
+	NextLanding:       "landing",
+	NextChecks:        "checks…",
+	NextReviewers:     "in review",
+	NextStacked:       "stacked",
+	NextMaintainer:    "ready",
+	NextAuthor:        "author",
+	NextDraft:         "draft",
+	DoneMerged:        "merged",
+	DoneClosed:        "closed",
+	TurnReview:        "%d to review",
+	TurnFix:           "%d to fix",
+	TurnMerge:         "%d to merge",
+	TurnNone:          "nothing waits on you",
+	TurnTitle:         "prpr · %d for you · %d open",
+	ColNext:           "NEXT",
+	ColTitle:          "TITLE",
+	ColAuthor:         "AUTHOR",
+	ColDiff:           "DIFF",
+	ColComments:       "MSG",
+	ColRepo:           "REPO",
+	ColAge:            "AGE",
+	DetailNext:        "next",
+	DetailStack:       "on top of",
+	DetailThreads:     "threads",
+	DetailCloses:      "closes",
+	DetailFailing:     "failing",
+	DetailRecent:      "recent comments",
+	DetailBlocked:     "a repository rule still blocks the merge",
+	DetailBehind:      "behind its base",
+	DetailLoading:     "loading…",
+	DetailUnavailable: "the rest could not be loaded",
+	Hidden:            "hidden until it is updated",
+	Unhidden:          "back on the list",
+	HiddenCount:       "%d hidden",
+	CopiedBranch:      "branch name copied",
+	ClipboardSent:     "sent to the terminal’s clipboard",
+	IssueNoBranch:     "an issue has no branch",
+	StateNotSaved:     "could not save the hidden list",
+	WarnQuota:         "⚠ API quota low until %s",
+	NotifyMany:        "%d pull requests need you",
+	HelpCopyBranch:    "copy branch",
+	HelpHide:          "hide",
+	HelpShowHidden:    "show hidden",
+	HelpDensity:       "row density",
+	HelpComplete:      "complete",
+	HelpTitle:         "keys",
+	LegendTitle:       "icons",
+	LegendFilters:     "filters",
+	LegendNew:         "new",
+	LegendChanged:     "changed",
+	LegendHidden:      "hidden",
+	SortNext:          "next move",
+	SortUpdated:       "recently updated",
+	AgeSec:            "%ds",
+	HelpGoToTab:       "go to tab",
+	NextBlocked:       "blocked",
+	HelpPin:           "pin to the top",
+	Pinned:            "pinned to the top",
+	Unpinned:          "unpinned",
+	LegendPinned:      "pinned",
+	DetailQueue:       "queue",
+	QueuePosition:     "number %d",
 }
 
 var japanese = Strings{
@@ -327,38 +470,109 @@ var japanese = Strings{
 	OpenedInBrowser: "ブラウザで開いたよ",
 	BrowserFailed:   "ブラウザを開けなかった",
 	CopiedURL:       "URL コピーしたよ",
-	ClipboardFailed: "クリップボードが使えなかった",
 	IssueNoChecks:   "イシューに CI は無いよ",
 
 	WarnFailed:  "⚠ %s は取得失敗",
 	WarnCapped:  "⚠ %s は %d/%d 件のみ",
 	WarnPartial: "⚠ %s は一部見えない",
 
-	FilterPlaceholder: "タイトル / リポ / 作者 / #番号 / is:failing",
+	FilterPlaceholder: "タイトル, リポ, 作者, #番号, is:ready, -is:draft",
 
-	HelpUp:          "上へ",
-	HelpDown:        "下へ",
-	HelpTop:         "先頭",
-	HelpBottom:      "末尾",
-	HelpPageUp:      "前ページ",
-	HelpPageDown:    "次ページ",
-	HelpNextTab:     "次のタブ",
-	HelpPrevTab:     "前のタブ",
-	HelpOpen:        "ブラウザで開く",
-	HelpChecks:      "CI を開く",
-	HelpDetail:      "詳細",
-	HelpDetailUp:    "詳細を上へ",
-	HelpDetailDown:  "詳細を下へ",
-	HelpCopy:        "URL コピー",
-	HelpRefresh:     "更新",
-	HelpSort:        "並び順",
-	HelpFilter:      "絞り込み",
-	HelpClearFilter: "絞り込み解除",
-	HelpHelp:        "ヘルプ",
-	HelpSuspend:     "一時停止",
-	HelpQuit:        "バイバイ",
-	HelpAccept:      "確定",
-	HelpCancel:      "やめる",
-	SortOldest:      "古い順",
-	SortRepo:        "リポジトリ順",
+	HelpUp:            "上へ",
+	HelpDown:          "下へ",
+	HelpTop:           "先頭",
+	HelpBottom:        "末尾",
+	HelpPageUp:        "前ページ",
+	HelpPageDown:      "次ページ",
+	HelpNextTab:       "次のタブ",
+	HelpPrevTab:       "前のタブ",
+	HelpOpen:          "開く",
+	HelpChecks:        "CI",
+	HelpDetail:        "詳細",
+	HelpDetailUp:      "詳細を上へ",
+	HelpDetailDown:    "詳細を下へ",
+	HelpCopy:          "URL コピー",
+	HelpRefresh:       "更新",
+	HelpSort:          "並び順",
+	HelpFilter:        "絞り込み",
+	HelpClearFilter:   "絞り込み解除",
+	HelpHelp:          "ヘルプ",
+	HelpSuspend:       "一時停止",
+	HelpQuit:          "バイバイ",
+	HelpAccept:        "確定",
+	HelpCancel:        "やめる",
+	SortOldest:        "古い順",
+	SortRepo:          "リポジトリ順",
+	TabDone:           "完了",
+	EmptyDone:         "prpr が見てる間に終わった PR はまだないよ",
+	NextReview:        "レビュー",
+	NextReReview:      "再レビュー",
+	NextAssigned:      "担当",
+	NextFixChecks:     "CI 修正",
+	NextRebase:        "競合解消",
+	NextAddress:       "指摘対応",
+	NextThreads:       "未解決",
+	NextMerge:         "マージ",
+	NextLanding:       "自動待ち",
+	NextChecks:        "CI 待ち",
+	NextReviewers:     "審査中",
+	NextStacked:       "親待ち",
+	NextMaintainer:    "準備完了",
+	NextAuthor:        "作者待ち",
+	NextDraft:         "下書き",
+	DoneMerged:        "マージ済",
+	DoneClosed:        "クローズ",
+	TurnReview:        "レビュー %d",
+	TurnFix:           "要対応 %d",
+	TurnMerge:         "マージ可 %d",
+	TurnNone:          "自分待ちなし",
+	TurnTitle:         "prpr · 自分待ち %d · オープン %d",
+	ColNext:           "次の一手",
+	ColTitle:          "タイトル",
+	ColAuthor:         "作者",
+	ColDiff:           "差分",
+	ColComments:       "会話",
+	ColRepo:           "リポジトリ",
+	ColAge:            "更新",
+	DetailNext:        "次の一手",
+	DetailStack:       "親 PR",
+	DetailThreads:     "未解決",
+	DetailCloses:      "閉じる issue",
+	DetailFailing:     "失敗した CI",
+	DetailRecent:      "最近のコメント",
+	DetailBlocked:     "リポジトリのルールでまだマージできない",
+	DetailBehind:      "ベースより遅れてる",
+	DetailLoading:     "よみこみ中…",
+	DetailUnavailable: "残りは取得できなかった",
+	Hidden:            "更新があるまで隠したよ",
+	Unhidden:          "一覧に戻したよ",
+	HiddenCount:       "非表示 %d",
+	CopiedBranch:      "ブランチ名コピーしたよ",
+	ClipboardSent:     "端末のクリップボードに送ったよ",
+	IssueNoBranch:     "イシューにブランチは無いよ",
+	StateNotSaved:     "非表示リストを保存できなかった",
+	WarnQuota:         "⚠ API 残量わずか (%s まで)",
+	NotifyMany:        "%d 件が自分待ち",
+	HelpCopyBranch:    "ブランチ名コピー",
+	HelpHide:          "隠す",
+	HelpShowHidden:    "非表示を見る",
+	HelpDensity:       "行の詰め方",
+	HelpComplete:      "補完",
+	HelpTitle:         "キー",
+	LegendTitle:       "アイコン",
+	LegendFilters:     "絞り込み",
+	LegendNew:         "新着",
+	LegendChanged:     "変化あり",
+	LegendHidden:      "非表示",
+	SortNext:          "次の一手順",
+	SortUpdated:       "更新順",
+	AgeSec:            "%d秒",
+	HelpGoToTab:       "タブへ移動",
+	NextBlocked:       "ルール待ち",
+	HelpPin:           "上に固定",
+	Pinned:            "上に固定したよ",
+	Unpinned:          "固定を外したよ",
+	LegendPinned:      "固定",
+	DetailQueue:       "キュー",
+	QueuePosition:     "%d 番目",
 }

@@ -3,7 +3,6 @@ package ui
 import (
 	"image/color"
 
-	"charm.land/bubbles/v2/help"
 	"charm.land/lipgloss/v2"
 )
 
@@ -21,8 +20,12 @@ type Theme struct {
 	Text     color.Color
 	Subtle   color.Color
 	Dim      color.Color
+	// Line draws rules and separators, which carry no text and may recede
+	// further than anything that has to be read.
+	Line color.Color
+	// Selected is the background of the row under the cursor.
+	Selected color.Color
 
-	Frame      lipgloss.Style
 	Logo       lipgloss.Style
 	Owners     lipgloss.Style
 	Status     lipgloss.Style
@@ -35,16 +38,8 @@ type Theme struct {
 	TabDivider  lipgloss.Style
 	TabSelected lipgloss.Style
 
-	Pointer   lipgloss.Style
-	Number    lipgloss.Style
-	Title     lipgloss.Style
-	TitleOn   lipgloss.Style
-	Meta      lipgloss.Style
-	MetaOn    lipgloss.Style
-	RepoTag   lipgloss.Style
-	Label     lipgloss.Style
-	Additions lipgloss.Style
-	Deletions lipgloss.Style
+	TitleOn lipgloss.Style
+	RepoTag lipgloss.Style
 
 	Party     lipgloss.Style
 	PartyFade lipgloss.Style
@@ -57,6 +52,8 @@ type Theme struct {
 	DetailBody lipgloss.Style
 	Scrollbar  lipgloss.Style
 	FilterIcon lipgloss.Style
+	Key        lipgloss.Style
+	Box        lipgloss.Style
 }
 
 // NewTheme builds the palette for a light or dark terminal background.
@@ -69,45 +66,36 @@ func NewTheme(dark bool) Theme {
 
 	t := Theme{
 		Dark:     dark,
-		Pink:     pick(lipgloss.Color("#D6337E"), lipgloss.Color("#FF6FB5")),
+		Pink:     pick(lipgloss.Color("#C22870"), lipgloss.Color("#FF6FB5")),
 		Lavender: pick(lipgloss.Color("#7C4DBF"), lipgloss.Color("#B794F6")),
-		Mint:     pick(lipgloss.Color("#0E9F6E"), lipgloss.Color("#5BE9B9")),
-		Sky:      pick(lipgloss.Color("#0A7EA4"), lipgloss.Color("#6FD3FF")),
-		Peach:    pick(lipgloss.Color("#C2670A"), lipgloss.Color("#FFB86C")),
+		Mint:     pick(lipgloss.Color("#0A7A54"), lipgloss.Color("#5BE9B9")),
+		Sky:      pick(lipgloss.Color("#0A6E90"), lipgloss.Color("#6FD3FF")),
+		Peach:    pick(lipgloss.Color("#A85508"), lipgloss.Color("#FFB86C")),
 		Rose:     pick(lipgloss.Color("#D01F41"), lipgloss.Color("#FF5C7A")),
 		Text:     pick(lipgloss.Color("#1F2033"), lipgloss.Color("#E6E6F0")),
 		Subtle:   pick(lipgloss.Color("#5C5C7A"), lipgloss.Color("#A6A6C0")),
-		Dim:      pick(lipgloss.Color("#9A9AB5"), lipgloss.Color("#6C6C8A")),
+		Dim:      pick(lipgloss.Color("#6B6B88"), lipgloss.Color("#9090AE")),
 	}
+
+	t.Line = pick(lipgloss.Color("#C9C9DA"), lipgloss.Color("#4A4A63"))
+	t.Selected = pick(lipgloss.Color("#F3E6F0"), lipgloss.Color("#3A3150"))
 
 	base := lipgloss.NewStyle()
 
-	t.Frame = base.
-		Border(lipgloss.ThickBorder()).
-		BorderForeground(t.Pink).
-		Padding(0, 1)
 	t.Logo = base.Bold(true).Foreground(t.Pink)
 	t.Owners = base.Foreground(t.Subtle)
 	t.Status = base.Foreground(t.Lavender)
 	t.StatusWarm = base.Foreground(t.Peach)
-	t.Rule = base.Foreground(t.Dim)
+	t.Rule = base.Foreground(t.Line)
 
 	t.TabActive = base.Bold(true).Foreground(t.Pink)
 	t.TabIdle = base.Foreground(t.Subtle)
 	t.TabCount = base.Foreground(t.Dim)
-	t.TabDivider = base.Foreground(t.Dim)
+	t.TabDivider = base.Foreground(t.Line)
 	t.TabSelected = base.Bold(true).Foreground(t.Mint)
 
-	t.Pointer = base.Bold(true).Foreground(t.Pink)
-	t.Number = base.Foreground(t.Lavender)
-	t.Title = base.Foreground(t.Text)
 	t.TitleOn = base.Bold(true).Foreground(t.Pink)
-	t.Meta = base.Foreground(t.Dim)
-	t.MetaOn = base.Foreground(t.Subtle)
 	t.RepoTag = base.Foreground(t.Sky)
-	t.Label = base.Foreground(t.Lavender)
-	t.Additions = base.Foreground(t.Mint)
-	t.Deletions = base.Foreground(t.Rose)
 
 	t.Party = base.Bold(true).Foreground(t.Mint)
 	t.PartyFade = base.Foreground(t.Dim)
@@ -120,21 +108,8 @@ func NewTheme(dark bool) Theme {
 	t.DetailBody = base.Foreground(t.Subtle)
 	t.Scrollbar = base.Foreground(t.Dim)
 	t.FilterIcon = base.Foreground(t.Pink)
+	t.Key = base.Foreground(t.Lavender)
+	t.Box = base.Border(lipgloss.RoundedBorder()).BorderForeground(t.Pink).Padding(0, 1)
 
 	return t
-}
-
-// HelpStyles adapts the help bubble's default styling to prpr's palette. The
-// stock styles are a near-invisible gray, which buries the only on-screen hint
-// about what the keys do.
-func (t Theme) HelpStyles() help.Styles {
-	s := help.DefaultStyles(t.Dark)
-	s.ShortKey = s.ShortKey.Foreground(t.Lavender)
-	s.ShortDesc = s.ShortDesc.Foreground(t.Subtle)
-	s.ShortSeparator = s.ShortSeparator.Foreground(t.Dim)
-	s.FullKey = s.FullKey.Foreground(t.Lavender)
-	s.FullDesc = s.FullDesc.Foreground(t.Subtle)
-	s.FullSeparator = s.FullSeparator.Foreground(t.Dim)
-	s.Ellipsis = s.Ellipsis.Foreground(t.Dim)
-	return s
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/kanywst/prpr/internal/config"
 	"github.com/kanywst/prpr/internal/demo"
 	"github.com/kanywst/prpr/internal/gh"
+	"github.com/kanywst/prpr/internal/state"
 	"github.com/kanywst/prpr/internal/ui"
 )
 
@@ -52,7 +53,7 @@ func run(args []string) error {
 	fs := flag.NewFlagSet("prpr", flag.ContinueOnError)
 	fs.Usage = func() {
 		fmt.Fprint(fs.Output(),
-			"prpr — a TUI for the open GitHub pull requests you can see\n\nusage: prpr [options]\n       prpr [--config file] owners [list | add | remove | set | reset]\n\n")
+			"prpr — a TUI for the open GitHub pull requests you can see\n\nusage: prpr [options]\n       prpr [options] list [--json] [--cached] [filter ...]\n       prpr [--config file] owners [list | add | remove | set | reset]\n\n")
 		fs.PrintDefaults()
 		fmt.Fprint(fs.Output(), "\nevery option but --config, --demo and --version can also be set in the config file;\nflags win over the file.\n")
 	}
@@ -77,7 +78,8 @@ func run(args []string) error {
 		return nil
 	}
 
-	if fs.NArg() > 0 {
+	listing := fs.Arg(0) == "list"
+	if fs.NArg() > 0 && !listing {
 		if fs.Arg(0) != "owners" {
 			return fmt.Errorf("unknown command %q (see prpr --help)", fs.Arg(0))
 		}
@@ -123,6 +125,10 @@ func run(args []string) error {
 		return fmt.Errorf("lang must be en or ja (got %q)", cfg.Lang)
 	}
 
+	if listing {
+		return runList(os.Stdout, os.Stderr, cfg, *demoMode, fs.Args()[1:])
+	}
+
 	fetcher, err := newFetcher(*demoMode)
 	if err != nil {
 		return err
@@ -137,12 +143,23 @@ func run(args []string) error {
 		Lang:           parsed,
 		Authored:       cfg.Authored,
 		ReviewRequests: cfg.ReviewRequests,
+		TeamReviews:    cfg.TeamReviews,
 		Issues:         cfg.Issues,
+		Sort:           cfg.Sort,
+		Cozy:           cfg.Density == "cozy",
+		TextIcons:      cfg.Icons == "text",
+		Still:          !cfg.Motion,
+		Notify:         cfg.Notify,
 	}
 	// The demo never touches the cache: its fixtures would overwrite the real
 	// list, and a recording must not start from whatever was cached.
 	if cfg.Cache && !*demoMode {
 		wireCache(&uiCfg)
+	}
+	if !*demoMode {
+		if err := wireState(&uiCfg); err != nil {
+			return err
+		}
 	}
 	model := ui.New(uiCfg)
 
@@ -177,6 +194,34 @@ func wireCache(c *ui.Config) {
 		c.Cached = &snap
 	}
 	c.SaveCache = func(s cache.Snapshot) error { return cache.Save(path, s) }
+}
+
+// wireState hands the model what earlier runs remembered, and a way to store
+// what this one adds. An unreadable file stops prpr rather than being replaced:
+// what it holds cannot be fetched again.
+func wireState(c *ui.Config) error {
+	path, err := state.Path()
+	if err != nil {
+		return err
+	}
+	if c.State, err = state.Load(path); err != nil {
+		return err
+	}
+	// Another prpr may be open, so only what changed here is written. The model
+	// never runs two saves at once.
+	base := c.State
+	c.SaveState = func(s state.State) error {
+		disk, err := state.Load(path)
+		if err != nil {
+			return err
+		}
+		if err := state.Save(path, state.Merge(disk, base, s)); err != nil {
+			return err
+		}
+		base = s
+		return nil
+	}
+	return nil
 }
 
 // newFetcher picks the live GitHub client, or the fixture one behind --demo.

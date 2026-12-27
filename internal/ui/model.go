@@ -9,14 +9,13 @@ import (
 	"slices"
 	"time"
 
-	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
-	"charm.land/lipgloss/v2"
 
 	"github.com/kanywst/prpr/internal/cache"
 	"github.com/kanywst/prpr/internal/gh"
+	"github.com/kanywst/prpr/internal/state"
 )
 
 // Fetcher is the slice of GitHub that the UI needs. It is declared here, at
@@ -30,6 +29,8 @@ type Fetcher interface {
 	Search(ctx context.Context, scopes []gh.Scope) (gh.Result, error)
 	// State reports how a PR left the open list.
 	State(ctx context.Context, repo string, number int) (gh.State, error)
+	// Detail reads what the detail pane shows beyond the row.
+	Detail(ctx context.Context, repo string, number int) (gh.Detail, error)
 }
 
 // Config is the wiring a Model needs to run.
@@ -55,6 +56,9 @@ type Config struct {
 	// ReviewRequests adds every open PR that asks the viewer for a review,
 	// wherever it lives, on top of the watched owners.
 	ReviewRequests bool
+	// TeamReviews adds every open PR that asks one of the viewer's teams for
+	// a review.
+	TeamReviews bool
 	// Issues adds open issues, searched the same way as pull requests, to
 	// the list.
 	Issues bool
@@ -64,6 +68,24 @@ type Config struct {
 	// SaveCache stores each completed refresh for the next run. Nil turns
 	// the cache off.
 	SaveCache func(cache.Snapshot) error
+	// State is what earlier runs remembered: hidden pull requests, and the
+	// ones that recently left the list.
+	State state.State
+	// SaveState stores the state whenever it changes. Nil forgets it when the
+	// program ends.
+	SaveState func(state.State) error
+	// Sort is the order the list starts in: next, updated, oldest or repo.
+	// The zero value is updated.
+	Sort string
+	// Cozy gives every pull request two lines and a gap instead of one line.
+	Cozy bool
+	// TextIcons draws states as characters instead of emoji.
+	TextIcons bool
+	// Still turns the animations off.
+	Still bool
+	// Notify sends a desktop notification when a pull request becomes the
+	// viewer's to act on, and keeps polling, slowly, without focus.
+	Notify bool
 }
 
 // Tunables that are deliberately not exposed as flags: they are timings the
@@ -72,10 +94,27 @@ const (
 	tickInterval    = 250 * time.Millisecond
 	farewellLife    = 6 * time.Second
 	farewellFade    = 4 * time.Second
-	sideBySideWidth = 100
-	compactHeight   = 14
-	roomyRowLines   = 3
+	cozyRowLines    = 3
 	compactRowLines = 1
+
+	// sideBySideWidth and stackedHeight are where the detail pane stops
+	// taking the screen over: wide enough, it goes beside the list; failing
+	// that, tall enough, below it.
+	sideBySideWidth = 120
+	stackedHeight   = 26
+
+	// scrollMargin is how many rows stay visible past the cursor.
+	scrollMargin = 3
+
+	// settleDelay is how long the cursor has to rest on a pull request before
+	// it counts as seen. Scrolling past one is not seeing it.
+	settleDelay = 500 * time.Millisecond
+
+	// awayInterval is how often the list refreshes without focus, when
+	// notifications are on, and lowQuotaInterval how often it does while the
+	// API budget is nearly spent.
+	awayInterval     = 5 * time.Minute
+	lowQuotaInterval = 10 * time.Minute
 )
 
 // mode is which input the keyboard is currently driving.
@@ -103,6 +142,7 @@ type Model struct {
 
 	authored       bool
 	reviewRequests bool
+	teamReviews    bool
 	issues         bool
 
 	// pinnedOwners is non-empty when the user passed --owner, in which case
@@ -127,12 +167,40 @@ type Model struct {
 	// them. Like arrived, it is replaced rather than mutated.
 	changed map[string]bool
 
+	// stacks maps a pull request to the one it is stacked on. It is worked
+	// out from prs by recompute.
+	stacks map[string]int
+	// touched is set by the first key, click or wheel turn.
+	touched bool
+
+	// hidden maps a pull request the user hid to its update time then. Like
+	// arrived, it is replaced rather than mutated.
+	hidden     map[string]time.Time
+	showHidden bool
+	// pinned holds the pull requests the user keeps on top, replaced rather
+	// than mutated as well.
+	pinned map[string]bool
+	// done are the pull requests that recently left the list, newest first.
+	done      []state.Done
+	saveState func(state.State) error
+	saves     *saveOrder
+	// extras holds what was fetched for the detail pane, and extraKey the
+	// pull request being fetched for right now.
+	extras   map[string]extra
+	extraKey string
+	// quota is what is left of the API budget as of the last refresh.
+	quota gh.Quota
+
 	cursor int
 	offset int
 	tab    tabID
 	// order is how the visible list is sorted. m.prs itself always stays
 	// most recently updated first.
-	order sortOrder
+	order, defaultOrder sortOrder
+	cozy                bool
+	textIcons           bool
+	motion              bool
+	notify              bool
 
 	mode      mode
 	loading   bool
@@ -156,7 +224,8 @@ type Model struct {
 
 	spinner    spinner.Model
 	filter     textinput.Model
-	help       help.Model
+	helpOpen   bool
+	helpOffset int
 	detail     viewport.Model
 	detailOpen bool
 	detailKey  string
@@ -186,7 +255,6 @@ func New(cfg Config) Model {
 	// input must not also draw a fake one.
 	fi.SetVirtualCursor(false)
 
-	h := help.New()
 	vp := viewport.New()
 	vp.SoftWrap = true
 	vp.MouseWheelEnabled = true
@@ -197,6 +265,7 @@ func New(cfg Config) Model {
 		timeout:        cfg.Timeout,
 		authored:       cfg.Authored,
 		reviewRequests: cfg.ReviewRequests,
+		teamReviews:    cfg.TeamReviews,
 		issues:         cfg.Issues,
 		pinnedOwners:   cfg.Owners,
 		excludeOwners:  cfg.ExcludeOwners,
@@ -207,13 +276,25 @@ func New(cfg Config) Model {
 		s:              s,
 		spinner:        sp,
 		filter:         fi,
-		help:           h,
 		detail:         vp,
 		keys:           DefaultKeyMap(s),
 		filterKeys:     DefaultFilterKeyMap(s),
 		saveCache:      cfg.SaveCache,
 		now:            time.Now(),
+		hidden:         cfg.State.Hidden,
+		pinned:         cfg.State.Pinned,
+		done:           cfg.State.Done,
+		saveState:      cfg.SaveState,
+		saves:          &saveOrder{},
+		cozy:           cfg.Cozy,
+		textIcons:      cfg.TextIcons,
+		motion:         !cfg.Still,
+		notify:         cfg.Notify,
 	}
+	if cfg.Sort != "" {
+		m.order = ParseSort(cfg.Sort)
+	}
+	m.defaultOrder = m.order
 	if c := cfg.Cached; c != nil {
 		m.me = c.Me
 		if len(m.pinnedOwners) == 0 {
@@ -248,22 +329,9 @@ func (m *Model) dropUncovered() {
 // viewer's own pull requests and review requests from anywhere else once the
 // viewer's login is known.
 func (m Model) scopes() []gh.Scope {
-	out := make([]gh.Scope, 0, len(m.owners)+2)
-	for _, o := range m.owners {
-		out = append(out, gh.OwnerScope(o))
-	}
-	if m.me != "" && m.authored {
-		out = append(out, gh.AuthorScope(m.me))
-	}
-	if m.me != "" && m.reviewRequests {
-		out = append(out, gh.ReviewRequestedScope(m.me))
-	}
-	if m.issues {
-		for _, s := range out {
-			out = append(out, s.ForIssues())
-		}
-	}
-	return out
+	return gh.Scopes(m.owners, m.me, gh.Wide{
+		Authored: m.authored, ReviewRequests: m.reviewRequests, TeamReviews: m.teamReviews, Issues: m.issues,
+	})
 }
 
 // tabs is the tab bar in order.
@@ -285,7 +353,7 @@ func (m Model) selected() (gh.PR, bool) {
 func (m Model) counts() map[tabID]int {
 	out := make(map[tabID]int, len(allTabs))
 	for _, pr := range m.prs {
-		if !matchesFilter(pr, m.filter.Value()) {
+		if !m.shown(pr) || !m.matches(pr) {
 			continue
 		}
 		for _, t := range allTabs {
@@ -294,26 +362,151 @@ func (m Model) counts() map[tabID]int {
 			}
 		}
 	}
+	for _, d := range m.done {
+		if m.matches(d.PR) {
+			out[tabDone]++
+		}
+	}
 	return out
 }
 
+// unfilteredCount is how many rows the current tab would have without the
+// filter.
+func (m Model) unfilteredCount() int {
+	if m.tab == tabDone {
+		return len(m.done)
+	}
+	n := 0
+	for _, pr := range m.prs {
+		if m.shown(pr) && m.tab.keep(pr, m.viewer()) {
+			n++
+		}
+	}
+	return n
+}
+
+// isHidden reports whether the user hid pr and nothing has happened to it
+// since. Once it is updated it is back, on its own.
+func (m Model) isHidden(pr gh.PR) bool {
+	at, ok := m.hidden[pr.Key()]
+	return ok && !pr.UpdatedAt.After(at)
+}
+
+// shown reports whether pr belongs on the list at all.
+func (m Model) shown(pr gh.PR) bool { return m.showHidden || !m.isHidden(pr) }
+
+func (m Model) hiddenCount() int {
+	n := 0
+	for _, pr := range m.prs {
+		if m.isHidden(pr) {
+			n++
+		}
+	}
+	return n
+}
+
+// toggleHidden hides pr, or puts it back.
+func (m *Model) toggleHidden(pr gh.PR) {
+	hidden := make(map[string]time.Time, len(m.hidden)+1)
+	maps.Copy(hidden, m.hidden)
+	if m.isHidden(pr) {
+		delete(hidden, pr.Key())
+		m.setFlash(m.s.Unhidden)
+	} else {
+		hidden[pr.Key()] = pr.UpdatedAt
+		m.setFlash(m.s.Hidden)
+	}
+	m.hidden = hidden
+}
+
+// togglePinned keeps pr on top of every order, or lets it go again.
+func (m *Model) togglePinned(pr gh.PR) {
+	if m.pinned[pr.Key()] {
+		m.pinned = without(m.pinned, pr.Key())
+		m.setFlash(m.s.Unpinned)
+		return
+	}
+	pinned := make(map[string]bool, len(m.pinned)+1)
+	maps.Copy(pinned, m.pinned)
+	pinned[pr.Key()] = true
+	m.pinned = pinned
+	m.setFlash(m.s.Pinned)
+}
+
+// doneAt returns how and when pr left the list, while the tab that shows
+// those is open.
+func (m Model) doneAt(pr gh.PR) (state.Done, bool) {
+	if m.tab != tabDone {
+		return state.Done{}, false
+	}
+	i := slices.IndexFunc(m.done, func(d state.Done) bool { return d.PR.Key() == pr.Key() })
+	if i < 0 {
+		return state.Done{}, false
+	}
+	return m.done[i], true
+}
+
+// remember adds a finished pull request to the done tab.
+func (m *Model) remember(pr gh.PR, st gh.State) {
+	done := make([]state.Done, 0, len(m.done)+1)
+	done = append(done, state.Done{PR: pr, State: st, At: m.now})
+	for _, d := range m.done {
+		if d.PR.Key() != pr.Key() {
+			done = append(done, d)
+		}
+	}
+	m.done = done[:min(len(done), state.MaxDone)]
+	m.hidden = maps.Clone(m.hidden)
+	delete(m.hidden, pr.Key())
+	m.pinned = without(m.pinned, pr.Key())
+}
+
 // recompute rebuilds the visible slice from the current tab and filter,
-// keeping the cursor on the same pull request when it survives.
+// keeping the cursor on the same pull request when it survives. Until the
+// first key or click it stays at the top instead: the list is reordered as
+// startup learns more, and nobody chose the row that happened to be first.
 func (m *Model) recompute() {
 	var anchor string
-	if pr, ok := m.selected(); ok {
+	if pr, ok := m.selected(); ok && m.touched {
 		anchor = pr.Key()
 	}
 
-	m.visible = m.visible[:0]
-	for _, pr := range m.prs {
-		if m.tab.keep(pr, m.viewer()) && matchesFilter(pr, m.filter.Value()) {
-			m.visible = append(m.visible, pr)
-		}
-	}
-	m.order.sort(m.visible)
+	previous := m.cursor
+	m.stacks = gh.Stacks(m.prs)
 
-	m.cursor = 0
+	m.visible = make([]gh.PR, 0, len(m.prs))
+	if m.tab == tabDone {
+		for _, d := range m.done {
+			if m.matches(d.PR) {
+				m.visible = append(m.visible, d.PR)
+			}
+		}
+	} else {
+		for _, pr := range m.prs {
+			if m.shown(pr) && m.tab.keep(pr, m.viewer()) && m.matches(pr) {
+				m.visible = append(m.visible, pr)
+			}
+		}
+		if m.order == sortNext {
+			m.sortByNext(m.visible)
+		} else {
+			m.order.sort(m.visible)
+		}
+		slices.SortStableFunc(m.visible, func(a, b gh.PR) int {
+			switch pa, pb := m.pinned[a.Key()], m.pinned[b.Key()]; {
+			case pa == pb:
+				return 0
+			case pa:
+				return -1
+			default:
+				return 1
+			}
+		})
+	}
+
+	// When the selection is gone, its place in the list is the next best
+	// thing to stay at.
+	m.cursor = previous
 	if anchor != "" {
 		for i, pr := range m.visible {
 			if pr.Key() == anchor {
@@ -335,14 +528,9 @@ func (m *Model) clampCursor() {
 	m.cursor = min(max(m.cursor, 0), len(m.visible)-1)
 
 	rows := m.metrics().rows
-	if rows <= 0 {
-		m.offset = 0
-		return
-	}
-	m.offset = min(m.offset, m.cursor)
-	if m.cursor >= m.offset+rows {
-		m.offset = m.cursor - rows + 1
-	}
+	around := min(scrollMargin, (rows-1)/2)
+	m.offset = min(m.offset, m.cursor-around)
+	m.offset = max(m.offset, m.cursor-rows+1+around)
 	m.offset = min(max(m.offset, 0), max(len(m.visible)-rows, 0))
 }
 
@@ -350,6 +538,10 @@ func (m *Model) clampCursor() {
 // content is only rebuilt on an actual change so scroll position survives a
 // background refresh.
 func (m *Model) syncDetail() {
+	if !m.detailOpen {
+		m.detailKey = ""
+		return
+	}
 	pr, ok := m.selected()
 	if !ok {
 		m.detailKey = ""
@@ -364,10 +556,19 @@ func (m *Model) syncDetail() {
 	m.detail.GotoTop()
 }
 
+// refreshDetail lays the detail pane out again for the same selection, keeping
+// the scroll position.
+func (m *Model) refreshDetail() {
+	if pr, ok := m.selected(); ok && m.detailOpen {
+		m.detailKey = pr.Key()
+		m.detail.SetContent(m.detailContent(pr))
+	}
+}
+
 // markSeen clears the arrival and change marks on the pull request under the
-// cursor. It is called only when the user moves the cursor or acts on the
-// selection, so a refresh that happens to land the cursor on a newcomer does
-// not swallow it.
+// cursor. It is called only when the user rests the cursor on it or acts on
+// it, so a refresh that happens to land the cursor on a newcomer does not
+// swallow it.
 func (m *Model) markSeen() {
 	pr, ok := m.selected()
 	if !ok {
@@ -407,84 +608,90 @@ func (m *Model) dropExpiredFarewells() {
 	m.farewells = kept
 }
 
+// wait is how long to leave between two automatic refreshes right now.
+func (m Model) wait() time.Duration {
+	wait := m.interval
+	if !m.focused {
+		wait = max(wait, awayInterval)
+	}
+	if m.quota.Low() && m.now.Before(m.quota.ResetAt) {
+		wait = max(wait, lowQuotaInterval)
+	}
+	return wait
+}
+
 // nextFetchIn is how long until the next automatic refresh. It is negative
-// once a refresh is due, and meaningless while the terminal is unfocused
-// (polling is paused then).
+// once a refresh is due.
 func (m Model) nextFetchIn() time.Duration {
 	if m.lastFetch.IsZero() {
 		return 0
 	}
-	return m.interval - m.now.Sub(m.lastFetch)
+	return m.wait() - m.now.Sub(m.lastFetch)
 }
 
 // metrics is the resolved layout for the current terminal size and state.
 type metrics struct {
-	innerW, innerH int
-	listW, listH   int
-	detailW        int
-	rowLines       int
-	rows           int
-	splitDetail    bool
-	fullDetail     bool
+	innerW int
+	// bodyH is every row between the header and the footer, and listH the
+	// ones the list gets.
+	bodyH, listH, detailH int
+	listW, detailW        int
+	rowLines              int
+	rows                  int
 
-	// farewells is how many goodbye lines fit above the list, newest kept.
-	farewells int
+	// At most one of these is set, and only with the detail pane open: it is
+	// beside the list, below it, or instead of it.
+	splitDetail bool
+	stackDetail bool
+	fullDetail  bool
 }
 
 // metrics computes the layout. It is a pure function of the model so that
 // Update (which clamps scrolling) and View (which draws) can never disagree
 // about how many rows fit.
 func (m Model) metrics() metrics {
-	mt := metrics{
-		innerW: m.innerWidth(),
-		innerH: max(m.height-2, 6),
-	}
+	mt := metrics{innerW: m.innerWidth()}
+	mt.bodyH = max(m.height-headerLines-m.footerHeight(), 1)
+	mt.listW, mt.listH = mt.innerW, mt.bodyH
 
-	// header + rule + tabs + blank, then the footer block and its blank line.
-	chrome := 4 + 1 + m.footerHeight()
-	// The farewell band and its blank line come out of the list, which keeps
-	// at least one line: on a short terminal, only the newest goodbyes that
-	// still leave it room are shown.
-	mt.farewells = min(len(m.farewells), mt.innerH-chrome-2)
-	if mt.farewells > 0 {
-		chrome += mt.farewells + 1
-	} else {
-		mt.farewells = 0
-	}
-	mt.listH = max(mt.innerH-chrome, 1)
-
-	mt.rowLines = roomyRowLines
-	if mt.listH < compactHeight {
-		mt.rowLines = compactRowLines
-	}
-	mt.rows = max(mt.listH/mt.rowLines, 1)
-
-	mt.listW = mt.innerW
 	switch {
-	case m.detailOpen && mt.innerW >= sideBySideWidth:
+	case !m.detailOpen:
+	case mt.innerW >= sideBySideWidth:
 		mt.splitDetail = true
-		mt.listW = mt.innerW/2 - 1
-		mt.detailW = mt.innerW - mt.listW - 3
-	case m.detailOpen:
-		mt.fullDetail = true
+		mt.detailW = mt.innerW * 45 / 100
+		mt.listW = mt.innerW - mt.detailW - 3
+		// Beside the list it also gets the row the column names take.
+		mt.detailH = mt.bodyH + 1
+	case mt.bodyH >= stackedHeight:
+		mt.stackDetail = true
+		mt.listH = mt.bodyH * 2 / 5
+		mt.detailH = mt.bodyH - mt.listH - 1
 		mt.detailW = mt.innerW
+	default:
+		mt.fullDetail = true
+		mt.detailH, mt.detailW = mt.bodyH, mt.innerW
 		mt.listW = 0
 	}
+
+	mt.rowLines = compactRowLines
+	if m.cozy {
+		mt.rowLines = cozyRowLines
+	}
+	// The last row needs no gap below it.
+	mt.rows = max((mt.listH+mt.rowLines-m.rowHeight())/mt.rowLines, 1)
 	return mt
 }
 
-// innerWidth is the drawable width inside the frame: the terminal less the
-// border and the frame's horizontal padding.
-//
-// It is computed here rather than read off metrics because footerView needs it
-// and metrics needs footerView; deriving it from m.width alone keeps that from
-// becoming a cycle.
-func (m Model) innerWidth() int {
-	return max(m.width-4, 20)
+// rowHeight is how many lines a row takes without the gap below it.
+func (m Model) rowHeight() int {
+	if m.cozy {
+		return cozyRowLines - 1
+	}
+	return compactRowLines
 }
 
-// footerHeight measures the rendered footer so metrics can reserve exactly the
-// lines it will occupy.
-func (m Model) footerHeight() int {
-	return lipgloss.Height(m.footerView())
-}
+// innerWidth is the drawable width between the margins.
+func (m Model) innerWidth() int { return max(m.width-2*margin, 20) }
+
+// footerHeight is how many rows the footer takes.
+func (m Model) footerHeight() int { return 1 }

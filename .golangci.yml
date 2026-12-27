@@ -60,6 +60,11 @@ linters:
         linters:
           - goconst
           - unparam
+      # The translations, and the words the filter and the config file take,
+      # repeat strings that only happen to be the same.
+      - path: internal/ui/(i18n|filter|sort)\.go
+        linters:
+          - goconst
 
 formatters:
   enable:

@@ -43,7 +43,7 @@ func TestToPRFullNode(t *testing.T) {
 			{"requestedReviewer": {"__typename": "Team", "combinedSlug": "0-draft/platform"}},
 			{"requestedReviewer": null}
 		]},
-		"commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "SUCCESS"}}}]}
+		"statusCheckRollup": {"state": "SUCCESS"}
 	}`)
 
 	pr, ok := n.toPR()
@@ -89,7 +89,7 @@ func TestToPRNullableFields(t *testing.T) {
 		"reviewDecision": null,
 		"author": null,
 		"repository": {"nameWithOwner": "kanywst/x"},
-		"commits": {"nodes": [{"commit": {"statusCheckRollup": null}}]}
+		"statusCheckRollup": null
 	}`)
 
 	pr, ok := n.toPR()
@@ -195,5 +195,51 @@ func TestToPRMergeable(t *testing.T) {
 func TestAnIssueNeverConflicts(t *testing.T) {
 	if (PR{IsIssue: true, Mergeable: MergeableConflict}).Conflicts() {
 		t.Error("an issue reports a conflict")
+	}
+}
+
+func TestToPRReadsWhatTheNextMoveNeeds(t *testing.T) {
+	n := decodeNode(t, `{
+		"__typename": "PullRequest", "number": 1, "headRefOid": "bbb", "isCrossRepository": true,
+		"repository": {"nameWithOwner": "o/r", "viewerPermission": "WRITE"},
+		"mergeQueueEntry": {"position": 2, "state": "UNMERGEABLE"},
+		"autoMergeRequest": {"enabledAt": "2026-09-12T09:00:00Z"},
+		"viewerLatestReview": {"state": "CHANGES_REQUESTED", "commit": {"oid": "aaa"}},
+		"reviewThreads": {"nodes": [{"isResolved": true}, {"isResolved": false}]},
+		"statusCheckRollup": {"state": "FAILURE", "contexts": {
+			"checkRunCountsByState": [{"state": "SUCCESS", "count": 3}, {"state": "SKIPPED", "count": 9}, {"state": "TIMED_OUT", "count": 1}],
+			"statusContextCountsByState": [{"state": "PENDING", "count": 2}]}}
+	}`)
+	pr, ok := n.toPR()
+	if !ok {
+		t.Fatal("toPR returned ok=false")
+	}
+	if !pr.CanMerge || !pr.FromFork || !pr.AutoMerge || !pr.Queued || !pr.QueueFailed || pr.QueuePosition != 2 {
+		t.Errorf("merge state lost: %+v", pr)
+	}
+	if pr.MyReview != ReviewChanges || !pr.MyReviewStale {
+		t.Errorf("my review = %q stale %v, want changes requested on an older commit", pr.MyReview, pr.MyReviewStale)
+	}
+	if pr.Threads != 1 {
+		t.Errorf("Threads = %d, want the 1 unresolved", pr.Threads)
+	}
+	if want := (Checks{Passed: 3, Failed: 1, Running: 2}); pr.Checks != want || pr.Checks.Total() != 6 {
+		t.Errorf("Checks = %+v, want %+v without the skipped ones", pr.Checks, want)
+	}
+}
+
+func TestStrangersCannotDriveTheTerminal(t *testing.T) {
+	n := decodeNode(t, `{"number": 1, "repository": {"nameWithOwner": "o/r"},
+		"title": "\u001b[31mred\u001b[0m\u001b]0;pwned\u0007 \u202egnp\u202c\nx", "body": "a\u001b[2J\n\tb\u009b1m",
+		"labels": {"nodes": [{"name": "\u001b[1mbug"}]}}`)
+	pr, _ := n.toPR()
+	if want := "red gnp x"; pr.Title != want {
+		t.Errorf("Title = %q, want %q", pr.Title, want)
+	}
+	if strings.ContainsAny(pr.Body, "\x1b\u009b") || !strings.HasPrefix(pr.Body, "a\n\tb") {
+		t.Errorf("Body = %q, want the sequences gone and the lines kept", pr.Body)
+	}
+	if pr.Labels[0] != "bug" {
+		t.Errorf("label = %q, want bug", pr.Labels[0])
 	}
 }
