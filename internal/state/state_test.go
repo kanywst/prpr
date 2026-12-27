@@ -4,6 +4,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -30,6 +31,10 @@ func TestRoundTrip(t *testing.T) {
 	}
 	if !out.Hidden["o/r#1"].Equal(at) || !out.Pinned["o/r#2"] || len(out.Done) != 1 || out.Done[0].PR.Key() != "o/r#3" {
 		t.Errorf("Load = %+v, want what was saved", out)
+	}
+	// Windows has no Unix permission bits to check.
+	if runtime.GOOS == "windows" {
+		return
 	}
 	info, err := os.Stat(path)
 	if err != nil {
