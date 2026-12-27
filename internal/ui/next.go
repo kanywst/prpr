@@ -48,19 +48,13 @@ func nextLabel(n gh.Next, s Strings) string {
 	}
 }
 
-// nextColor groups the moves by what they ask: reviewing, repairing, merging,
-// or, dimmed, nothing at all.
+// nextColor is the color of the move's lane, or, dimmed, nothing at all when it
+// is somebody else's.
 func (t Theme) nextColor(n gh.Next) color.Color {
-	switch n {
-	case gh.NextReview, gh.NextReReview, gh.NextAssigned:
-		return t.Peach
-	case gh.NextFixChecks, gh.NextRebase, gh.NextAddress, gh.NextThreads:
-		return t.Rose
-	case gh.NextMerge:
-		return t.Mint
-	default:
+	if !n.Yours() {
 		return t.Dim
 	}
+	return t.laneColor(laneOf(n))
 }
 
 // facts is what is known about a pull request beyond its own fields: how it
@@ -95,20 +89,25 @@ type turns struct{ review, fix, merge int }
 
 func (t turns) total() int { return t.review + t.fix + t.merge }
 
-// turns counts the moves that are the viewer's. What bots opened is left out,
+// onViewer reports whether the header counts pr. What bots opened is left out,
 // as it is from the first tab, unless it asks for the viewer by name.
+func (m Model) onViewer(pr gh.PR) bool {
+	return !m.isHidden(pr) && (!m.viewer().bot(pr) || pr.WaitsOn(m.me))
+}
+
+// turns counts the moves that are the viewer's.
 func (m Model) turns() turns {
 	var out turns
 	for _, pr := range m.prs {
-		if m.isHidden(pr) || m.viewer().bot(pr) && !pr.WaitsOn(m.me) {
+		if !m.onViewer(pr) {
 			continue
 		}
-		switch m.facts(pr).next {
-		case gh.NextReview, gh.NextReReview, gh.NextAssigned:
+		switch laneOf(m.facts(pr).next) {
+		case laneReview:
 			out.review++
-		case gh.NextFixChecks, gh.NextRebase, gh.NextAddress, gh.NextThreads:
+		case laneFix:
 			out.fix++
-		case gh.NextMerge:
+		case laneMerge:
 			out.merge++
 		}
 	}

@@ -22,13 +22,18 @@ func overlay(screen, box string, x, y int) string {
 }
 
 // withOverlays puts whatever is floating on top of the rendered screen: the
-// goodbyes in the bottom right corner, and the help box in the middle.
+// goodbyes in the bottom right corner, and the palette or the help box in the
+// middle.
 //
 // The goodbyes float so that the list does not jump down when one appears and
 // back up when it leaves, moving every row under the pointer.
 func (m Model) withOverlays(screen string) string {
 	if band := m.farewellView(); band != "" {
 		screen = overlay(screen, band, m.width-lipgloss.Width(band)-1, m.height-1-m.footerHeight()-lipgloss.Height(band))
+	}
+	if m.mode == modePalette {
+		box := m.paletteView()
+		screen = overlay(screen, box, (m.width-lipgloss.Width(box))/2, max((m.height-lipgloss.Height(box))/3, 0))
 	}
 	if m.helpOpen {
 		box := m.helpView()
@@ -62,7 +67,7 @@ func (m Model) farewellView() string {
 			truncate(f.pr.Title, max(m.width/3, 10)), word)
 		lines = append(lines, style.Render(truncate(text, m.width-6)))
 	}
-	return m.theme.Box.Render(strings.Join(lines, "\n"))
+	return m.theme.Box.BorderForeground(m.theme.Mint).Render(strings.Join(lines, "\n"))
 }
 
 // helpLines is everything the help box has to say: every key, then what the
@@ -70,9 +75,9 @@ func (m Model) farewellView() string {
 func (m Model) helpLines(width int) []string {
 	t := m.theme
 	entry := func(name, desc string, w int) string {
-		return t.Key.Render(pad(name, w)) + t.Owners.Render(desc)
+		return t.Key.Render(pad(name, w)) + t.Quiet.Render(desc)
 	}
-	heading := func(s string) string { return t.DetailKey.Render(s) }
+	heading := func(s string) string { return t.Heading.Render(s) }
 
 	keys := []string{heading(m.s.HelpTitle)}
 	for i, group := range m.keys.groups() {
@@ -86,16 +91,13 @@ func (m Model) helpLines(width int) []string {
 	keys = append(keys, entry(fmt.Sprintf("1-%d", len(m.tabs())), m.s.HelpGoToTab, 9))
 
 	glyph := func(icon, desc string) string {
-		if m.textIcons {
-			icon = textIcons[icon]
-		}
-		return entry(icon, desc, 5)
+		return pad(m.icon(icon), 5) + t.Quiet.Render(desc)
 	}
 	legend := []string{
 		heading(m.s.LegendTitle),
 		glyph("🟢", m.s.CheckPass), glyph("🟡", m.s.CheckRun), glyph("🔴", m.s.CheckFail), glyph("⚪", m.s.CheckNone),
 		glyph("✅", m.s.ReviewApproved), glyph("🔁", m.s.ReviewChanges), glyph("👀", m.s.ReviewRequired),
-		glyph(draftIcon, m.s.CheckDraft), glyph(conflictIcon, m.s.Conflicting),
+		glyph(draftIcon, m.s.CheckDraft), glyph(issueIcon, m.s.IssueWord), glyph(conflictIcon, m.s.Conflicting),
 		glyph(arrivedIcon, m.s.LegendNew), glyph(changedIcon, m.s.LegendChanged), glyph(pinnedIcon, m.s.LegendPinned), glyph(hiddenIcon, m.s.LegendHidden),
 		"", heading(m.s.LegendFilters),
 	}
@@ -109,7 +111,7 @@ func (m Model) helpLines(width int) []string {
 	if width >= helpTwoColumns {
 		wrapAt = width/2 - 2
 	}
-	legend = slices.Concat(legend, strings.Split(t.Owners.Render(lipgloss.Wrap(filters, wrapAt, "")), "\n"))
+	legend = slices.Concat(legend, strings.Split(t.Quiet.Render(lipgloss.Wrap(filters, wrapAt, "")), "\n"))
 
 	if width < helpTwoColumns {
 		return slices.Concat(keys, []string{""}, legend)

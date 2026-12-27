@@ -44,12 +44,14 @@ func TestADraftStillShowsItsChecks(t *testing.T) {
 	}
 }
 
-func TestTextIconsCoverEveryGlyph(t *testing.T) {
+func TestEveryIconSetCoversEveryState(t *testing.T) {
 	for _, c := range []gh.Check{gh.CheckNone, gh.CheckSuccess, gh.CheckPending, gh.CheckFailure} {
 		for _, r := range []gh.Review{gh.ReviewApproved, gh.ReviewChanges, gh.ReviewRequired} {
-			for i, icon := range stateIcons(gh.PR{Check: c, Review: r, Mergeable: gh.MergeableConflict}, true) {
-				if icon == "" || ansi.StringWidth(icon) >= iconWidth {
-					t.Errorf("text icon %d for %q/%q = %q", i, c, r, icon)
+			for _, set := range []iconSet{iconGlyphs, iconEmoji, iconText} {
+				for i, icon := range stateIcons(gh.PR{Check: c, Review: r, Mergeable: gh.MergeableConflict}) {
+					if got := set.draw(icon); got == "" || ansi.StringWidth(got) >= set.width() {
+						t.Errorf("icon %d of set %d for %q/%q = %q", i, set, c, r, got)
+					}
 				}
 			}
 		}

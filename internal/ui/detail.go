@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"image/color"
 	"regexp"
 	"strconv"
 	"strings"
@@ -47,15 +48,27 @@ func (m Model) ago(at time.Time) string {
 	return m.s.AgeNow
 }
 
-// detailContent builds the text shown in the detail viewport.
+// detailContent builds the text shown in the detail viewport. The frame around
+// it already says which pull request it is.
 func (m Model) detailContent(pr gh.PR) string {
-	width := max(m.metrics().detailW, 20)
+	width := m.metrics().paneW()
 	t, f := m.theme, m.facts(pr)
+	extra, loaded := m.extraFor(pr)
+	loaded = loaded && extra.err == nil
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s %s\n", t.RepoTag.Render(pr.Repo),
-		lipgloss.NewStyle().Foreground(t.Lavender).Hyperlink(pr.URL).Render(fmt.Sprintf("#%d", pr.Number)))
-	b.WriteString(t.TitleOn.Render(lipgloss.Wrap(pr.Title, width, "")) + "\n\n")
+	b.WriteString(t.TitleOn.Render(lipgloss.Wrap(pr.Title, width, "")) + "\n")
+	b.WriteString(t.DetailBody.Render(lipgloss.Wrap(
+		fmt.Sprintf(m.s.DetailByline, pr.Author, m.ago(pr.CreatedAt), m.ago(pr.UpdatedAt)), width, "")) + "\n\n")
+	b.WriteString(lipgloss.Wrap(m.stateLine(pr, f), width, "") + "\n")
+	switch {
+	case m.tab == tabDone:
+	case f.next == gh.NextBlocked, loaded && extra.detail.Blocked && f.next == gh.NextMerge:
+		b.WriteString(t.StatusWarm.Render(lipgloss.Wrap(m.s.DetailBlocked, width, "")) + "\n")
+	case loaded && extra.detail.Behind:
+		b.WriteString(t.StatusWarm.Render(lipgloss.Wrap(m.s.DetailBehind, width, "")) + "\n")
+	}
+	b.WriteString("\n")
 
 	row := func(key, value string) {
 		if value == "" {
@@ -67,29 +80,12 @@ func (m Model) detailContent(pr gh.PR) string {
 		fmt.Fprintf(&b, "%s%s\n", t.DetailKey.Render(pad(key, detailKeyWidth)), t.Detail.Render(value))
 	}
 
-	extra, loaded := m.extraFor(pr)
-	loaded = loaded && extra.err == nil
-	if done, ok := m.doneAt(pr); ok {
-		icon, _ := stateWord(done.State, m.s)
-		word := m.s.DoneMerged
-		if done.State == gh.StateClosed {
-			word = m.s.DoneClosed
-		}
-		row(m.s.DetailState, icon+" "+word+" "+m.ago(done.At))
-	} else {
-		next := nextLabel(f.next, m.s)
-		switch {
-		case f.next == gh.NextBlocked, loaded && extra.detail.Blocked && f.next == gh.NextMerge:
-			next += " (" + m.s.DetailBlocked + ")"
-		case loaded && extra.detail.Behind:
-			next += " (" + m.s.DetailBehind + ")"
-		}
-		row(m.s.DetailNext, next)
-		row(m.s.DetailState, m.stateLine(pr))
+	if pr.Checks.Total() > 0 {
+		row(m.s.HelpChecks, m.checksBar(pr.Checks))
 	}
 	if loaded {
 		for _, c := range extra.detail.Failing {
-			row(m.s.DetailFailing, lipgloss.NewStyle().Hyperlink(httpsOnly(c.URL)).Render(c.Name))
+			row(m.s.DetailFailing, lipgloss.NewStyle().Foreground(t.Rose).Hyperlink(httpsOnly(c.URL)).Render(c.Name))
 		}
 	}
 	if pr.QueuePosition > 0 {
@@ -101,67 +97,111 @@ func (m Model) detailContent(pr gh.PR) string {
 	if pr.Threads > 0 {
 		row(m.s.DetailThreads, strconv.Itoa(pr.Threads))
 	}
-	row(m.s.DetailAuthor, pr.Author)
-	row(m.s.DetailUpdated, m.ago(pr.UpdatedAt))
-	row(m.s.DetailCreated, m.ago(pr.CreatedAt))
-	if !pr.IsIssue {
-		row(m.s.DetailBranch, pr.HeadRef+" → "+pr.BaseRef)
-		row(m.s.DetailDiff, fmt.Sprintf("+%d / -%d  %s",
-			pr.Additions, pr.Deletions, fmt.Sprintf(m.s.FilesSuffix, pr.ChangedFiles)))
-	}
-	row(m.s.DetailComments, strconv.Itoa(pr.Comments))
-	row(m.s.DetailLabels, strings.Join(pr.Labels, ", "))
 	row(m.s.DetailReviewers, m.reviewersLine(pr, extra.detail.Verdicts))
 	row(m.s.DetailAssignees, strings.Join(pr.Assignees, ", "))
+	if !pr.IsIssue {
+		row(m.s.DetailBranch, pr.HeadRef+t.DetailKey.Render(" → ")+pr.BaseRef)
+		row(m.s.DetailDiff, m.diffBar(pr)+" "+t.DetailKey.Render(fmt.Sprintf(m.s.FilesSuffix, pr.ChangedFiles)))
+	}
 	if loaded {
 		for _, i := range extra.detail.Closes {
 			row(m.s.DetailCloses, fmt.Sprintf("#%d %s", i.Number, i.Title))
 		}
 	}
-	row(m.s.DetailURL, pr.URL)
+	if len(pr.Labels) > 0 {
+		tags := make([]string, len(pr.Labels))
+		for i, l := range pr.Labels {
+			// Kept in one piece when the line wraps.
+			tags[i] = t.tag(strings.ReplaceAll(l, " ", "\u00a0"))
+		}
+		row(m.s.DetailLabels, strings.Join(tags, " "))
+	}
 	switch {
 	case extra.err != nil:
-		b.WriteString(t.StatusWarm.Render(m.s.DetailUnavailable) + "\n")
+		b.WriteString("\n" + t.StatusWarm.Render(m.s.DetailUnavailable) + "\n")
 	case !loaded:
-		b.WriteString(t.Empty.Render(m.s.DetailLoading) + "\n")
+		b.WriteString("\n" + t.Empty.Render(m.s.DetailLoading) + "\n")
 	}
 
-	rule := "\n" + t.Rule.Render(strings.Repeat(ruleGlyph, width)) + "\n\n"
+	rule := "\n" + t.Rule.Render(strings.Repeat("─", width)) + "\n\n"
 	if body := m.markdown(pr.Body, width); body != "" {
 		b.WriteString(rule + body + "\n")
 	}
 	if loaded && len(extra.detail.Recent) > 0 {
-		b.WriteString(rule + t.DetailKey.Render(m.s.DetailRecent) + "\n")
+		b.WriteString(rule + t.Heading.Render(m.s.DetailRecent) + "\n")
 		for _, c := range extra.detail.Recent {
 			// Bots write essays. The pane is for seeing who said what lately.
 			said := truncate(strings.Join(strings.Fields(c.Body), " "), 3*width)
 			fmt.Fprintf(&b, "\n%s %s\n%s\n", t.RepoTag.Render(c.Author),
-				t.Empty.Render(m.ago(c.At)), t.DetailBody.Render(lipgloss.Wrap(said, width, "")))
+				t.PartyFade.Render(m.ago(c.At)), t.DetailBody.Render(lipgloss.Wrap(said, width, "")))
 		}
 	}
 	return b.String()
 }
 
-// stateLine spells the row's glyphs out.
-func (m Model) stateLine(pr gh.PR) string {
+// stateLine is the next move, and the row's icons spelled out.
+func (m Model) stateLine(pr gh.PR, f facts) string {
+	t := m.theme
+	if done, ok := m.doneAt(pr); ok {
+		if done.State == gh.StateClosed {
+			return t.tag(m.s.DoneClosed) + "  " + t.DetailBody.Render(m.ago(done.At))
+		}
+		return t.pill(t.Mint, m.s.DoneMerged) + "  " + t.DetailBody.Render(m.ago(done.At))
+	}
+	var parts []string
+	switch next := nextLabel(f.next, m.s); {
+	case next == "":
+	case f.next.Yours():
+		parts = append(parts, t.pill(t.nextColor(f.next), next))
+	default:
+		parts = append(parts, t.tag(next))
+	}
+	say := func(icon, word string) {
+		parts = append(parts, m.icon(icon)+" "+t.Detail.Render(word))
+	}
 	if pr.IsIssue {
-		return issueIcon + " " + m.s.IssueWord
+		say(issueIcon, m.s.IssueWord)
+		return strings.Join(parts, "  ")
 	}
-	checks := checkIcon(pr.Check) + " " + checkWord(pr.Check, m.s)
-	if n := pr.Checks.Total(); n > 0 {
-		checks += fmt.Sprintf(" (%d/%d)", pr.Checks.Passed, n)
-	}
-	parts := []string{checks}
+	say(checkIcon(pr.Check), checkWord(pr.Check, m.s))
 	if pr.IsDraft {
-		parts = append(parts, draftIcon+" "+m.s.CheckDraft)
+		say(draftIcon, m.s.CheckDraft)
 	}
 	if r := reviewIcon(pr.Review); r != "" {
-		parts = append(parts, r+" "+reviewWord(pr.Review, m.s))
+		say(r, reviewWord(pr.Review, m.s))
 	}
 	if c := mergeIcon(pr); c != "" {
-		parts = append(parts, c+" "+m.s.Conflicting)
+		say(c, m.s.Conflicting)
 	}
-	return strings.Join(parts, "   ")
+	return strings.Join(parts, "  ")
+}
+
+// barWidth is how long the bars in the detail pane are.
+const barWidth = 12
+
+// bar draws counts as one line, each with its share in its color.
+func bar(glyph string, width int, counts []int, colors []color.Color) string {
+	var b strings.Builder
+	for i, n := range shares(counts, width) {
+		b.WriteString(lipgloss.NewStyle().Foreground(colors[i]).Render(strings.Repeat(glyph, n)))
+	}
+	return b.String()
+}
+
+// checksBar is how far the checks have come.
+func (m Model) checksBar(c gh.Checks) string {
+	t := m.theme
+	return bar(ruleGlyph, barWidth, []int{c.Passed, c.Failed, c.Running}, []color.Color{t.Mint, t.Rose, t.Line}) +
+		" " + fmt.Sprintf("%d/%d", c.Passed, c.Total())
+}
+
+// diffBar is the size of the change, and how much of it adds.
+func (m Model) diffBar(pr gh.PR) string {
+	t := m.theme
+	plus, minus := diffCounts(pr)
+	return lipgloss.NewStyle().Foreground(t.Mint).Render(plus) + " " +
+		lipgloss.NewStyle().Foreground(t.Rose).Render(minus) + " " +
+		bar("■", 5, []int{pr.Additions, pr.Deletions}, []color.Color{t.Mint, t.Rose})
 }
 
 // reviewersLine names everyone with a say: those who gave a verdict, with it,
@@ -175,11 +215,11 @@ func (m Model) reviewersLine(pr gh.PR, verdicts []gh.Verdict) string {
 	for _, v := range verdicts {
 		// Someone asked again is waited for, whatever they said before.
 		if icon := reviewIcon(v.State); icon != "" && !waiting[strings.ToLower(v.Login)] {
-			out = append(out, icon+" "+v.Login)
+			out = append(out, m.icon(icon)+" "+v.Login)
 		}
 	}
 	for _, r := range pr.Reviewers {
-		out = append(out, "👀 "+r)
+		out = append(out, m.icon("👀")+" "+r)
 	}
 	return strings.Join(out, "  ")
 }

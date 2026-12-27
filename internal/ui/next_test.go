@@ -78,12 +78,9 @@ func TestColumnsLineUp(t *testing.T) {
 			m := loadedModel(t, 120, 40, prs)
 			m.s = Catalog(lang)
 			m.pinned = map[string]bool{prs[0].Key(): true}
-			if got := ansi.StringWidth(m.headerRow(w)); got != w {
-				t.Fatalf("%s header is %d cells, want %d", lang, got, w)
-			}
 			for i, pr := range m.visible {
-				for _, text := range []bool{false, true} {
-					m.textIcons = text
+				for _, icons := range []iconSet{iconGlyphs, iconEmoji, iconText} {
+					m.icons = icons
 					for _, cozy := range []bool{false, true} {
 						for _, l := range m.rowView(pr, i == 0, w, cozy) {
 							if got := ansi.StringWidth(l); got != w {
@@ -263,7 +260,7 @@ func TestDetailLoadsOnceTheCursorRests(t *testing.T) {
 		m, _ = step(t, m, msg)
 	}
 	out := ansi.Strip(m.render())
-	if !strings.Contains(out, "unit tests") || !strings.Contains(out, "✅ alice") || strings.Contains(out, m.s.DetailLoading) {
+	if !strings.Contains(out, "unit tests") || !strings.Contains(out, "✓ alice") || strings.Contains(out, m.s.DetailLoading) {
 		t.Errorf("the pane lacks what was fetched:\n%s", out)
 	}
 	// Coming back to it does not ask again; an update does.
@@ -364,7 +361,7 @@ func TestHelpNamesEveryKeyAtAnySize(t *testing.T) {
 func TestTheFooterAlwaysHasHelpAndQuit(t *testing.T) {
 	for w := minWidth; w <= 160; w++ {
 		m := loadedModel(t, w, 24, manyPRs(5, time.Now()))
-		if out := ansi.Strip(m.footerView()); !strings.Contains(out, "? help") || !strings.Contains(out, "q quit") || !strings.HasSuffix(out, "1/5") {
+		if out := ansi.Strip(m.footerView()); !strings.Contains(out, "?  help") || !strings.Contains(out, "q  quit") || !strings.HasSuffix(out, "1/5") {
 			t.Fatalf("width %d: footer = %q", w, out)
 		}
 	}

@@ -53,7 +53,7 @@ func TestSortKeyCyclesOrders(t *testing.T) {
 	if pr, _ := m.selected(); pr.Number != 12 {
 		t.Errorf("selection = #%d after sorting, want #12", pr.Number)
 	}
-	if out := ansi.Strip(m.render()); !strings.Contains(out, "↕ oldest first") {
+	if out := ansi.Strip(m.render()); !strings.Contains(out, "↕ oldest") {
 		t.Errorf("tab row does not name the order:\n%s", out)
 	}
 
@@ -62,7 +62,7 @@ func TestSortKeyCyclesOrders(t *testing.T) {
 	if got, want := numbers(m.visible), []int{128, 127, 12}; !slices.Equal(got, want) {
 		t.Errorf("by repository = %v, want %v", got, want)
 	}
-	if out := ansi.Strip(m.render()); !strings.Contains(out, "↕ by repository") {
+	if out := ansi.Strip(m.render()); !strings.Contains(out, "↕ repository") {
 		t.Errorf("tab row does not name the order:\n%s", out)
 	}
 

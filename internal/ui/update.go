@@ -1,15 +1,18 @@
 package ui
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/kanywst/prpr/internal/gh"
 )
@@ -42,6 +45,10 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		if m.autoDetail {
+			m.detailOpen = m.innerWidth() >= sideBySideWidth
+			m.syncDetail()
+		}
 		m.applySize()
 		return m, nil
 
@@ -60,6 +67,11 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case spinner.TickMsg:
+		// The animation runs only while there is something to wait for.
+		if !m.loading || !m.motion {
+			return m, nil
+		}
+		m.frame++
 		var cmd tea.Cmd
 		m.spinner, cmd = m.spinner.Update(msg)
 		return m, cmd
@@ -133,6 +145,16 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.touched = true
 		return m.handleKey(msg)
 
+	case tea.PasteMsg:
+		m.touched = true
+		switch m.mode {
+		case modeFilter:
+			return m.typeInFilter(msg)
+		case modePalette:
+			return m.typeInPalette(msg)
+		}
+		return m, nil
+
 	case tea.MouseWheelMsg:
 		m.touched = true
 		return m.handleWheel(msg)
@@ -172,6 +194,10 @@ func (m Model) startRefresh(cmd tea.Cmd) (Model, tea.Cmd) {
 		m.lastFetch = m.now
 		m.cachedAt = time.Time{}
 		return m, m.saveCmd(nil, m.now)
+	}
+	if !m.loading && m.motion {
+		m.frame = 0
+		cmd = tea.Batch(cmd, m.spinner.Tick)
 	}
 	m.loading = true
 	return m, cmd
@@ -487,12 +513,16 @@ func (m Model) handleGone(msg goneMsg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(save, remember, notify)
 }
 
-// handleKey dispatches a key press to filter mode or list mode.
+// handleKey dispatches a key press to whichever mode has the keyboard.
 func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	if m.mode == modeFilter {
+	switch m.mode {
+	case modeFilter:
 		return m.handleFilterKey(msg)
+	case modePalette:
+		return m.handlePaletteKey(msg)
+	default:
+		return m.handleListKey(msg)
 	}
-	return m.handleListKey(msg)
 }
 
 // handleFilterKey drives the filter input. Everything that is not an explicit
@@ -520,19 +550,23 @@ func (m Model) handleFilterKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	return m.typeInFilter(msg)
+}
+
+// typeInFilter hands text to the filter input, and narrows the list with it.
+func (m Model) typeInFilter(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	m.filter, cmd = m.filter.Update(msg)
 	m.recompute()
 	return m, cmd
 }
 
-// handleListKey drives the list.
-func (m Model) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+// handleListKey drives the list. The palette runs its commands through here as
+// well, by the name of their key.
+func (m Model) handleListKey(msg fmt.Stringer) (tea.Model, tea.Cmd) {
 	if m.helpOpen {
 		return m.handleHelpKey(msg)
 	}
-	mt := m.metrics()
-
 	switch {
 	case key.Matches(msg, m.keys.Quit):
 		m.quit = true
@@ -562,12 +596,17 @@ func (m Model) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, cmd
 
 	case key.Matches(msg, m.keys.PageUp):
-		m.cursor -= mt.rows
+		m.page(-1)
 		cmd := m.moved()
 		return m, cmd
 
 	case key.Matches(msg, m.keys.PageDown):
-		m.cursor += mt.rows
+		m.page(1)
+		cmd := m.moved()
+		return m, cmd
+
+	case key.Matches(msg, m.keys.NextGroup, m.keys.PrevGroup):
+		m.jumpGroup(m.jumpKey(msg))
 		cmd := m.moved()
 		return m, cmd
 
@@ -618,6 +657,15 @@ func (m Model) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, m.saveStateCmd()
 		}
 
+	case key.Matches(msg, m.keys.Fold):
+		m.foldKey()
+
+	case key.Matches(msg, m.keys.Undo):
+		return m.undoHide()
+
+	case key.Matches(msg, m.keys.Palette):
+		return m.openPalette()
+
 	case key.Matches(msg, m.keys.Pin):
 		if pr, ok := m.selected(); ok && m.tab != tabDone {
 			m.togglePinned(pr)
@@ -634,7 +682,7 @@ func (m Model) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.applySize()
 
 	case key.Matches(msg, m.keys.Detail):
-		m.detailOpen = !m.detailOpen
+		m.detailOpen, m.autoDetail = !m.detailOpen, false
 		// In this order: applySize keeps the scroll position, which belongs
 		// to whatever was read last.
 		m.syncDetail()
@@ -642,10 +690,10 @@ func (m Model) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.loadDetail()
 
 	case key.Matches(msg, m.keys.DetailUp):
-		m.detail.HalfPageUp()
+		m.detail.ScrollUp(max(m.detail.Height()/3, 1))
 
 	case key.Matches(msg, m.keys.DetailDown):
-		m.detail.HalfPageDown()
+		m.detail.ScrollDown(max(m.detail.Height()/3, 1))
 
 	case key.Matches(msg, m.keys.Refresh):
 		if !m.loading {
@@ -671,7 +719,7 @@ func (m Model) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.recompute()
 			m.applySize()
 		case m.detailOpen:
-			m.detailOpen = false
+			m.detailOpen, m.autoDetail = false, false
 			m.applySize()
 		}
 
@@ -691,7 +739,7 @@ func (m Model) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 // handleHelpKey drives the help box: it scrolls, and anything that would close
 // something closes it.
-func (m Model) handleHelpKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+func (m Model) handleHelpKey(msg fmt.Stringer) (tea.Model, tea.Cmd) {
 	switch {
 	case msg.String() == "ctrl+c":
 		m.quit = true
@@ -746,6 +794,15 @@ func (m Model) handleWheel(msg tea.MouseWheelMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if m.mode == modePalette {
+		switch mouse.Button {
+		case tea.MouseWheelUp:
+			m.movePalette(-1)
+		case tea.MouseWheelDown:
+			m.movePalette(1)
+		}
+		return m, nil
+	}
 	overDetail := mt.overDetail(mouse.X, mouse.Y)
 
 	switch mouse.Button {
@@ -755,12 +812,18 @@ func (m Model) handleWheel(msg tea.MouseWheelMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.cursor--
+		if len(m.visible) == 0 {
+			m.offset--
+		}
 	case tea.MouseWheelDown:
 		if overDetail {
 			m.detail.ScrollDown(3)
 			return m, nil
 		}
 		m.cursor++
+		if len(m.visible) == 0 {
+			m.offset++
+		}
 	default:
 		return m, nil
 	}
@@ -782,19 +845,36 @@ func (mt metrics) overDetail(x, y int) bool {
 	}
 }
 
-// handleClick switches to the clicked tab, or moves the cursor to the clicked
-// row.
+// handleClick follows a click on a count in the header or on a tab, moves the
+// cursor to the clicked row, or, on the row it is already on, toggles the
+// detail pane.
 func (m Model) handleClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 	mouse := msg.Mouse()
 	if mouse.Button != tea.MouseLeft {
 		return m, nil
 	}
 	mt := m.metrics()
-	if m.helpOpen {
+	switch {
+	case m.helpOpen:
 		m.helpOpen = false
 		return m, nil
-	}
-	if mouse.Y == tabRow {
+	case m.mode == modePalette:
+		m.closePalette()
+		return m, nil
+	case mouse.Y == 0:
+		if m.turnsView() == "" || !strings.Contains(m.headerView(mt), m.turnsView()) {
+			return m, nil // too narrow to be drawn
+		}
+		left := margin + ansi.StringWidth(m.theme.Logo) + headerGap
+		for _, s := range m.turnSpans() {
+			if x := mouse.X - left; x >= s.x && x < s.x+s.width {
+				m.jumpLane(s.lane)
+				cmd := m.moved()
+				return m, cmd
+			}
+		}
+		return m, nil
+	case mouse.Y == tabRow:
 		for _, s := range m.tabSpans(m.tabsRoom(mt)) {
 			if x := mouse.X - margin; x >= s.x && x < s.x+s.width {
 				cmd := m.switchTab(s.id)
@@ -802,28 +882,30 @@ func (m Model) handleClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, nil
-	}
-	if mt.overDetail(mouse.X, mouse.Y) {
+	case mt.overDetail(mouse.X, mouse.Y):
 		return m, nil
 	}
 
-	row := mouse.Y - m.listTop()
-	if row < 0 || row >= mt.listH {
+	row, slots := mouse.Y-m.listTop(), m.slots()
+	if row < 0 || row >= mt.listH || m.offset+row >= len(slots) {
 		return m, nil
 	}
-	// The list is padded below its last whole row; a click there is on
-	// nothing, not on the next row down, which is not drawn.
-	if row/mt.rowLines >= mt.rows {
+	switch s := slots[m.offset+row]; s.kind {
+	case slotHeading:
+		m.toggleFold(s.group.name)
+		return m, nil
+	case slotBlank:
 		return m, nil
 	}
-	idx := m.offset + row/mt.rowLines
-	if idx < 0 || idx >= len(m.visible) {
+	if at := slots[m.offset+row].row; at != m.cursor {
+		m.cursor = at
+		cmd := m.moved()
+		return m, cmd
+	}
+	if m.mode != modeList {
 		return m, nil
 	}
-
-	m.cursor = idx
-	cmd := m.moved()
-	return m, cmd
+	return m.handleListKey(stroke(m.keys.Detail.Keys()[0]))
 }
 
 // tabRow is the terminal row of the tab bar.
@@ -837,7 +919,11 @@ func (m Model) listTop() int { return headerLines }
 func (m *Model) applyTheme(dark bool) {
 	m.theme = NewTheme(dark)
 	m.filter.SetStyles(textinput.DefaultStyles(dark))
-	m.spinner.Style = m.theme.Logo
+	m.spinner.Style = m.theme.Spinner
+	palette := textinput.DefaultStyles(dark)
+	palette.Cursor.Blink = false
+	palette.Cursor.Color = m.theme.Pink
+	m.palette.SetStyles(palette)
 	m.refreshDetail()
 }
 
@@ -846,9 +932,10 @@ func (m *Model) applyTheme(dark bool) {
 func (m *Model) applySize() {
 	mt := m.metrics()
 	m.filter.SetWidth(filterWidth(mt.innerW))
+	m.palette.SetWidth(m.paletteWidth() - 4)
 	if m.detailOpen {
-		m.detail.SetWidth(max(mt.detailW, 10))
-		m.detail.SetHeight(max(mt.detailH, 1))
+		m.detail.SetWidth(mt.paneW())
+		m.detail.SetHeight(mt.paneH())
 		// Detail content is wrapped to the pane width, so a resize needs a
 		// rebuild rather than just a reflow.
 		m.refreshDetail()
