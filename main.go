@@ -53,7 +53,7 @@ func run(args []string) error {
 	fs := flag.NewFlagSet("prpr", flag.ContinueOnError)
 	fs.Usage = func() {
 		fmt.Fprint(fs.Output(),
-			"prpr — a TUI for the open GitHub pull requests you can see\n\nusage: prpr [options]\n       prpr [--config file] owners [list | add | remove | set | reset]\n\n")
+			"prpr — a TUI for the open GitHub pull requests you can see\n\nusage: prpr [options]\n       prpr [options] list [--json] [--cached] [filter ...]\n       prpr [--config file] owners [list | add | remove | set | reset]\n\n")
 		fs.PrintDefaults()
 		fmt.Fprint(fs.Output(), "\nevery option but --config, --demo and --version can also be set in the config file;\nflags win over the file.\n")
 	}
@@ -78,7 +78,8 @@ func run(args []string) error {
 		return nil
 	}
 
-	if fs.NArg() > 0 {
+	listing := fs.Arg(0) == "list"
+	if fs.NArg() > 0 && !listing {
 		if fs.Arg(0) != "owners" {
 			return fmt.Errorf("unknown command %q (see prpr --help)", fs.Arg(0))
 		}
@@ -122,6 +123,10 @@ func run(args []string) error {
 	parsed, ok := ui.ParseLang(cfg.Lang)
 	if !ok {
 		return fmt.Errorf("lang must be en or ja (got %q)", cfg.Lang)
+	}
+
+	if listing {
+		return runList(os.Stdout, os.Stderr, cfg, *demoMode, fs.Args()[1:])
 	}
 
 	fetcher, err := newFetcher(*demoMode)
