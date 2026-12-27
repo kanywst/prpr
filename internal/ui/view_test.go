@@ -180,7 +180,7 @@ func TestRenderMarksIssues(t *testing.T) {
 	}
 	m := loadedModel(t, 120, 40, []gh.PR{issue})
 	out := ansi.Strip(m.render())
-	if !strings.Contains(out, "🎫") || strings.Contains(out, "📈") {
+	if !strings.Contains(out, "🎫") || strings.Contains(out, "+0") {
 		t.Errorf("an issue row should carry 🎫 and no diff stat:\n%s", out)
 	}
 
@@ -210,7 +210,7 @@ func TestLongStatusStaysInsideTheHeader(t *testing.T) {
 	// room a narrow terminal leaves beside the logo.
 	for w := minWidth; w <= 80; w++ {
 		m := loadedModel(t, w, 30, samplePRs(time.Now()))
-		m, _ = step(t, m, noticeMsg{m.s.ClipboardFailed})
+		m, _ = step(t, m, noticeMsg{m.s.BrowserFailed})
 		assertFits(t, m.render(), w, 30)
 
 		m = loadedModel(t, w, 30, samplePRs(time.Now()))
@@ -252,13 +252,13 @@ func TestFilterCursorFollowsWideText(t *testing.T) {
 		if c == nil {
 			t.Fatalf("q=%q: no cursor in filter mode", q)
 		}
-		if want := ansi.StringWidth("┃ " + filterPrefix + q); c.X != want || c.Y != 22 {
-			t.Errorf("q=%q: cursor at (%d,%d), want (%d,22)", q, c.X, c.Y, want)
+		if want := ansi.StringWidth(" " + filterPrefix + q); c.X != want || c.Y != 23 {
+			t.Errorf("q=%q: cursor at (%d,%d), want (%d,23)", q, c.X, c.Y, want)
 		}
 	}
 
 	m, _ := step(t, typed("日本"), tea.KeyPressMsg{Code: tea.KeyLeft})
-	if want := ansi.StringWidth("┃ " + filterPrefix + "日"); m.View().Cursor.X != want {
+	if want := ansi.StringWidth(" " + filterPrefix + "日"); m.View().Cursor.X != want {
 		t.Errorf("after moving left over 本, cursor X = %d, want %d", m.View().Cursor.X, want)
 	}
 }
@@ -310,15 +310,15 @@ func TestFilterCursorFollowsScrolledText(t *testing.T) {
 	}
 }
 
-func TestNarrowHeaderKeepsTheCountdown(t *testing.T) {
-	// When a warning and the countdown do not both fit, the warning is the
+func TestNarrowHeaderKeepsTheAge(t *testing.T) {
+	// When a warning and the age of the list do not both fit, the warning is the
 	// one that gets cut.
 	for w := minWidth; w <= 80; w++ {
 		m := loadedModel(t, w, 30, samplePRs(time.Now()))
 		m.outcomes = []gh.Outcome{{Scope: gh.OwnerScope("a-very-long-organization-name"), Err: errors.New("SAML")}}
-		header := ansi.Strip(strings.Split(m.render(), "\n")[1])
+		header := ansi.Strip(strings.Split(m.render(), "\n")[0])
 		if !strings.Contains(header, "⟳") {
-			t.Errorf("w=%d: countdown missing from %q", w, header)
+			t.Errorf("w=%d: age missing from %q", w, header)
 		}
 	}
 }
@@ -333,7 +333,7 @@ func TestFilterCursorAtTheRightEdgeOfScrolledText(t *testing.T) {
 		m, _ = step(t, m, tea.KeyPressMsg{Code: r, Text: string(r)})
 	}
 	m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyHome})
-	inputX := 2 + ansi.StringWidth(filterPrefix)
+	inputX := margin + ansi.StringWidth(filterPrefix)
 	for range 30 {
 		m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyRight})
 		drawn := strings.TrimRight(ansi.Strip(m.filter.View()), " ")

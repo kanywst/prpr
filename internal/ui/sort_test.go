@@ -67,8 +67,13 @@ func TestSortKeyCyclesOrders(t *testing.T) {
 	}
 
 	m = press(m)
+	if m.order != sortNext {
+		t.Errorf("order = %v after three presses, want by next move", m.order)
+	}
+
+	m = press(m)
 	if m.order != sortUpdated {
-		t.Errorf("order = %v after three presses, want back to the default", m.order)
+		t.Errorf("order = %v after four presses, want back to the default", m.order)
 	}
 }
 

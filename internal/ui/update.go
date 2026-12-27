@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"maps"
 	"slices"
+	"strconv"
 	"time"
 
 	"charm.land/bubbles/v2/key"
@@ -18,12 +20,11 @@ const maxFarewells = 4
 // Init starts owner discovery, the animation ticker, and the background color
 // query that decides the palette.
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(
-		tea.RequestBackgroundColor,
-		m.spinner.Tick,
-		tickCmd(),
-		m.refreshCmd(),
-	)
+	cmds := []tea.Cmd{tea.RequestBackgroundColor, tickCmd(), m.refreshCmd()}
+	if m.motion {
+		cmds = append(cmds, m.spinner.Tick)
+	}
+	return tea.Batch(cmds...)
 }
 
 // Update handles a single message.
@@ -98,17 +99,30 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.lastFetch = time.Now()
 		return m, nil
 
+	case settleMsg:
+		if pr, ok := m.selected(); !ok || pr.Key() != msg.key {
+			return m, nil
+		}
+		m.markSeen()
+		return m.loadDetail()
+
+	case extraMsg:
+		return m.handleExtra(msg)
+
 	case noticeMsg:
 		m.setFlash(msg.text)
 		return m, nil
 
 	case tea.KeyPressMsg:
+		m.touched = true
 		return m.handleKey(msg)
 
 	case tea.MouseWheelMsg:
+		m.touched = true
 		return m.handleWheel(msg)
 
 	case tea.MouseClickMsg:
+		m.touched = true
 		return m.handleClick(msg)
 	}
 
@@ -118,13 +132,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // handleTick advances animations and fires the automatic refresh when due.
 func (m Model) handleTick(now time.Time) (tea.Model, tea.Cmd) {
 	m.now = now
-	before := len(m.farewells)
 	m.dropExpiredFarewells()
 	if m.flash != "" && m.now.After(m.flashTill) {
 		m.flash = ""
-	}
-	if before != len(m.farewells) {
-		m.applySize()
 	}
 
 	if !m.refreshDue() {
@@ -154,7 +164,7 @@ func (m Model) startRefresh(cmd tea.Cmd) (Model, tea.Cmd) {
 // refreshDue reports whether the automatic refresh should fire now.
 func (m Model) refreshDue() bool {
 	switch {
-	case m.loading, !m.focused, m.lastFetch.IsZero():
+	case m.loading, !m.focused && !m.notify, m.lastFetch.IsZero():
 		return false
 	default:
 		return m.nextFetchIn() <= 0
@@ -211,6 +221,8 @@ func (m Model) handlePRs(msg prsMsg) (tea.Model, tea.Cmd) {
 		gh.SortPRs(prs)
 	}
 	prs = m.keepMergeable(prs)
+	yours := m.yours()
+	first := !m.ready
 	m.arrived = m.arrivals(prs)
 	m.changed = m.changes(prs)
 
@@ -221,12 +233,83 @@ func (m Model) handlePRs(msg prsMsg) (tea.Model, tea.Cmd) {
 	m.cachedAt = time.Time{}
 	m.prs = prs
 	m.outcomes = msg.res.Outcomes
+	m.quota = msg.res.Quota
 	m.recompute()
 	m.applySize()
 
 	cmds = append(cmds, m.saveCmd(prs, msg.at))
-	return m, tea.Batch(cmds...)
+	if !first {
+		cmds = append(cmds, m.notifyCmd(yours))
+	}
+	m, load := m.loadDetail()
+	return m, tea.Batch(append(cmds, load)...)
 }
+
+// yours is the keys of everything that is the viewer's move right now.
+func (m Model) yours() map[string]bool {
+	out := make(map[string]bool)
+	for _, pr := range m.prs {
+		if m.facts(pr).next.Yours() {
+			out[pr.Key()] = true
+		}
+	}
+	return out
+}
+
+// notifyCmd tells the desktop about pull requests that have become the
+// viewer's to act on since before was taken. What bots opened stays quiet
+// unless it asks for the viewer.
+func (m Model) notifyCmd(before map[string]bool) tea.Cmd {
+	if !m.notify {
+		return nil
+	}
+	var fresh []gh.PR
+	for _, pr := range m.prs {
+		if before[pr.Key()] || m.isHidden(pr) || m.viewer().bot(pr) && !pr.WaitsOn(m.me) || !m.facts(pr).next.Yours() {
+			continue
+		}
+		fresh = append(fresh, pr)
+	}
+	if len(fresh) == 0 {
+		return nil
+	}
+	title, body := m.notification(fresh)
+	return tea.SendNotification(tea.Notification{Title: title, Body: body, OnlyWhenUnfocused: true})
+}
+
+// loadDetail fetches the rest of the selected pull request when the detail
+// pane is open and what it has is missing or out of date.
+func (m Model) loadDetail() (Model, tea.Cmd) {
+	pr, ok := m.selected()
+	if !ok || !m.detailOpen || m.extraKey == pr.Key() {
+		return m, nil
+	}
+	if e, ok := m.extraFor(pr); ok && e.err == nil {
+		return m, nil
+	}
+	m.extraKey = pr.Key()
+	return m, m.extraCmd(pr)
+}
+
+// handleExtra installs what loadDetail asked for.
+func (m Model) handleExtra(msg extraMsg) (tea.Model, tea.Cmd) {
+	if m.extraKey == msg.key {
+		m.extraKey = ""
+	}
+	extras := maps.Clone(m.extras)
+	if extras == nil || len(extras) >= maxExtras {
+		extras = make(map[string]extra)
+	}
+	extras[msg.key] = msg.extra
+	m.extras = extras
+	if pr, ok := m.selected(); ok && pr.Key() == msg.key {
+		m.refreshDetail()
+	}
+	return m, nil
+}
+
+// maxExtras bounds how many fetched details are kept.
+const maxExtras = 100
 
 // arrivals is the arrival marks for the list a refresh is about to install:
 // those still unseen, plus whatever the list on screen did not have. The very
@@ -338,12 +421,24 @@ func (m Model) handleGone(msg goneMsg) (tea.Model, tea.Cmd) {
 		m.recompute()
 		save = m.saveCmd(m.prs, m.lastFetch)
 	}
-	m.farewells = append(m.farewells, farewell{pr: msg.pr, state: msg.state, born: m.now})
+	var remember, notify tea.Cmd
+	if msg.state == gh.StateMerged || msg.state == gh.StateClosed {
+		m.remember(msg.pr, msg.state)
+		remember = m.saveStateCmd()
+		if m.tab == tabDone {
+			m.recompute()
+		}
+		if m.notify && msg.state == gh.StateMerged && msg.pr.Mine(m.me) {
+			notify = tea.SendNotification(tea.Notification{
+				Title: "🎉 " + msg.pr.Key(), Body: msg.pr.Title, OnlyWhenUnfocused: true,
+			})
+		}
+	}
+	m.farewells = append(slices.Clone(m.farewells), farewell{pr: msg.pr, state: msg.state, born: m.now})
 	if len(m.farewells) > maxFarewells {
 		m.farewells = m.farewells[len(m.farewells)-maxFarewells:]
 	}
-	m.applySize()
-	return m, save
+	return m, tea.Batch(save, remember, notify)
 }
 
 // handleKey dispatches a key press to filter mode or list mode.
@@ -366,6 +461,12 @@ func (m Model) handleFilterKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.applySize()
 		return m, nil
 
+	case key.Matches(msg, m.filterKeys.Complete):
+		m.filter.SetValue(complete(m.filter.Value()))
+		m.filter.CursorEnd()
+		m.recompute()
+		return m, nil
+
 	case key.Matches(msg, m.filterKeys.Accept):
 		m.mode = modeList
 		m.filter.Blur()
@@ -381,6 +482,9 @@ func (m Model) handleFilterKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 // handleListKey drives the list.
 func (m Model) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if m.helpOpen {
+		return m.handleHelpKey(msg)
+	}
 	mt := m.metrics()
 
 	switch {
@@ -393,51 +497,41 @@ func (m Model) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	case key.Matches(msg, m.keys.Up):
 		m.cursor--
-		m.clampCursor()
-		m.syncDetail()
-		m.markSeen()
+		cmd := m.moved()
+		return m, cmd
 
 	case key.Matches(msg, m.keys.Down):
 		m.cursor++
-		m.clampCursor()
-		m.syncDetail()
-		m.markSeen()
+		cmd := m.moved()
+		return m, cmd
 
 	case key.Matches(msg, m.keys.Top):
 		m.cursor = 0
-		m.clampCursor()
-		m.syncDetail()
-		m.markSeen()
+		cmd := m.moved()
+		return m, cmd
 
 	case key.Matches(msg, m.keys.Bottom):
 		m.cursor = len(m.visible) - 1
-		m.clampCursor()
-		m.syncDetail()
-		m.markSeen()
+		cmd := m.moved()
+		return m, cmd
 
 	case key.Matches(msg, m.keys.PageUp):
 		m.cursor -= mt.rows
-		m.clampCursor()
-		m.syncDetail()
-		m.markSeen()
+		cmd := m.moved()
+		return m, cmd
 
 	case key.Matches(msg, m.keys.PageDown):
 		m.cursor += mt.rows
-		m.clampCursor()
-		m.syncDetail()
-		m.markSeen()
+		cmd := m.moved()
+		return m, cmd
 
 	case key.Matches(msg, m.keys.NextTab):
-		m.tab = m.tab.step(m.tabs(), 1)
-		m.offset = 0
-		m.recompute()
-		m.markSeen()
+		cmd := m.switchTab(m.tab.step(m.tabs(), 1))
+		return m, cmd
 
 	case key.Matches(msg, m.keys.PrevTab):
-		m.tab = m.tab.step(m.tabs(), -1)
-		m.offset = 0
-		m.recompute()
-		m.markSeen()
+		cmd := m.switchTab(m.tab.step(m.tabs(), -1))
+		return m, cmd
 
 	case key.Matches(msg, m.keys.Open):
 		if pr, ok := m.selected(); ok {
@@ -458,12 +552,46 @@ func (m Model) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, m.keys.Copy):
 		if pr, ok := m.selected(); ok {
 			m.markSeen()
-			return m, m.copyCmd(pr.URL)
+			return m, m.copyTextCmd(pr.URL, m.s.CopiedURL)
 		}
+
+	case key.Matches(msg, m.keys.CopyBranch):
+		if pr, ok := m.selected(); ok {
+			m.markSeen()
+			if pr.HeadRef == "" {
+				m.setFlash(m.s.IssueNoBranch)
+				return m, nil
+			}
+			return m, m.copyTextCmd(pr.HeadRef, m.s.CopiedBranch)
+		}
+
+	case key.Matches(msg, m.keys.Hide):
+		if pr, ok := m.selected(); ok && m.tab != tabDone {
+			m.toggleHidden(pr)
+			m.recompute()
+			return m, m.saveStateCmd()
+		}
+
+	case key.Matches(msg, m.keys.Pin):
+		if pr, ok := m.selected(); ok && m.tab != tabDone {
+			m.togglePinned(pr)
+			m.recompute()
+			return m, m.saveStateCmd()
+		}
+
+	case key.Matches(msg, m.keys.ShowHidden):
+		m.showHidden = !m.showHidden
+		m.recompute()
+
+	case key.Matches(msg, m.keys.Density):
+		m.cozy = !m.cozy
+		m.applySize()
 
 	case key.Matches(msg, m.keys.Detail):
 		m.detailOpen = !m.detailOpen
 		m.applySize()
+		m.syncDetail()
+		return m.loadDetail()
 
 	case key.Matches(msg, m.keys.DetailUp):
 		m.detail.HalfPageUp()
@@ -486,21 +614,74 @@ func (m Model) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, m.filter.Focus()
 
 	case key.Matches(msg, m.keys.ClearFilter):
-		// With no filter to clear this is a deliberate no-op rather than a
+		// With nothing left to close this is a deliberate no-op rather than a
 		// quit: esc is the key people press to back out of something, and
 		// having it exit the program is a footgun.
-		if m.filter.Value() != "" {
+		switch {
+		case m.filter.Value() != "":
 			m.filter.SetValue("")
 			m.recompute()
+			m.applySize()
+		case m.detailOpen:
+			m.detailOpen = false
 			m.applySize()
 		}
 
 	case key.Matches(msg, m.keys.Help):
-		m.help.ShowAll = !m.help.ShowAll
-		m.applySize()
+		m.helpOpen, m.helpOffset = true, 0
+
+	default:
+		// The digits go straight to a tab, as numbered in the tab bar.
+		if n, err := strconv.Atoi(msg.String()); err == nil && n >= 1 && n <= len(m.tabs()) {
+			cmd := m.switchTab(m.tabs()[n-1])
+			return m, cmd
+		}
 	}
 
 	return m, nil
+}
+
+// handleHelpKey drives the help box: it scrolls, and anything that would close
+// something closes it.
+func (m Model) handleHelpKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch {
+	case msg.String() == "ctrl+c":
+		m.quit = true
+		return m, tea.Quit
+	case key.Matches(msg, m.keys.Help, m.keys.ClearFilter, m.keys.Quit):
+		m.helpOpen = false
+	case key.Matches(msg, m.keys.Up):
+		m.scrollHelp(-1)
+	case key.Matches(msg, m.keys.Down):
+		m.scrollHelp(1)
+	case key.Matches(msg, m.keys.PageUp, m.keys.DetailUp):
+		m.scrollHelp(-10)
+	case key.Matches(msg, m.keys.PageDown, m.keys.DetailDown):
+		m.scrollHelp(10)
+	}
+	return m, nil
+}
+
+// moved settles everything after the user moved the cursor. The pull request
+// it landed on counts as seen once the cursor has rested there.
+func (m *Model) moved() tea.Cmd {
+	m.clampCursor()
+	m.syncDetail()
+	pr, ok := m.selected()
+	if !ok {
+		return nil
+	}
+	return settleCmd(pr.Key())
+}
+
+// switchTab shows another tab.
+func (m *Model) switchTab(t tabID) tea.Cmd {
+	if t != m.tab {
+		m.tab = t
+		m.cursor, m.offset = 0, 0
+		m.recompute()
+	}
+	return m.moved()
 }
 
 // handleWheel scrolls the detail pane when the pointer is over it, and the
@@ -508,9 +689,16 @@ func (m Model) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 func (m Model) handleWheel(msg tea.MouseWheelMsg) (tea.Model, tea.Cmd) {
 	mt := m.metrics()
 	mouse := msg.Mouse()
-	// The list ends at column listW+1 (inside the border and padding), the
-	// same edge handleClick uses.
-	overDetail := mt.fullDetail || (mt.splitDetail && mouse.X > mt.listW+1)
+	if m.helpOpen {
+		switch mouse.Button {
+		case tea.MouseWheelUp:
+			m.scrollHelp(-3)
+		case tea.MouseWheelDown:
+			m.scrollHelp(3)
+		}
+		return m, nil
+	}
+	overDetail := mt.overDetail(mouse.X, mouse.Y)
 
 	switch mouse.Button {
 	case tea.MouseWheelUp:
@@ -528,26 +716,46 @@ func (m Model) handleWheel(msg tea.MouseWheelMsg) (tea.Model, tea.Cmd) {
 	default:
 		return m, nil
 	}
-
-	m.clampCursor()
-	m.syncDetail()
-	m.markSeen()
-	return m, nil
+	cmd := m.moved()
+	return m, cmd
 }
 
-// handleClick moves the cursor to the clicked row.
+// overDetail reports whether a screen position is on the detail pane or the
+// line that sets it off. The wheel and a click must agree on where the list
+// ends.
+func (mt metrics) overDetail(x, y int) bool {
+	switch {
+	case mt.splitDetail:
+		return x >= margin+mt.listW
+	case mt.stackDetail:
+		return y >= headerLines+mt.listH
+	default:
+		return mt.fullDetail
+	}
+}
+
+// handleClick switches to the clicked tab, or moves the cursor to the clicked
+// row.
 func (m Model) handleClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 	mouse := msg.Mouse()
 	if mouse.Button != tea.MouseLeft {
 		return m, nil
 	}
 	mt := m.metrics()
-	if mt.fullDetail {
+	if m.helpOpen {
+		m.helpOpen = false
 		return m, nil
 	}
-	// The list starts inside the border and padding; in the split layout
-	// everything right of it is the separator and the detail pane.
-	if mt.splitDetail && mouse.X > mt.listW+1 {
+	if mouse.Y == tabRow {
+		for _, s := range m.tabSpans(m.tabsRoom(mt)) {
+			if x := mouse.X - margin; x >= s.x && x < s.x+s.width {
+				cmd := m.switchTab(s.id)
+				return m, cmd
+			}
+		}
+		return m, nil
+	}
+	if mt.overDetail(mouse.X, mouse.Y) {
 		return m, nil
 	}
 
@@ -566,47 +774,36 @@ func (m Model) handleClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 	}
 
 	m.cursor = idx
-	m.clampCursor()
-	m.syncDetail()
-	m.markSeen()
-	return m, nil
+	cmd := m.moved()
+	return m, cmd
 }
 
-// listTop is the terminal row the first list entry is drawn on. It mirrors
-// the stacking order in View.
-func (m Model) listTop() int {
-	// border, header, rule, tabs, blank
-	top := 1 + 4
-	if n := m.metrics().farewells; n > 0 {
-		top += n + 1
-	}
-	return top
-}
+// tabRow is the terminal row of the tab bar.
+const tabRow = 1
+
+// listTop is the terminal row the first list entry is drawn on.
+func (m Model) listTop() int { return headerLines }
 
 // applyTheme rebuilds every style for the detected background and pushes the
 // palette into the bubbles that own their own styling.
 func (m *Model) applyTheme(dark bool) {
 	m.theme = NewTheme(dark)
-	m.help.Styles = m.theme.HelpStyles()
 	m.filter.SetStyles(textinput.DefaultStyles(dark))
 	m.spinner.Style = m.theme.Logo
+	m.refreshDetail()
 }
 
 // applySize propagates the current layout into the child bubbles and re-clamps
-// scrolling. It must run after anything that changes the layout, including the
-// farewell band growing or shrinking.
+// scrolling. It must run after anything that changes the layout.
 func (m *Model) applySize() {
 	mt := m.metrics()
-	m.help.SetWidth(mt.innerW)
-	m.filter.SetWidth(max(mt.innerW-16, 10))
+	m.filter.SetWidth(filterWidth(mt.innerW))
 	if m.detailOpen {
 		m.detail.SetWidth(max(mt.detailW, 10))
-		m.detail.SetHeight(max(mt.listH, 1))
+		m.detail.SetHeight(max(mt.detailH, 1))
 		// Detail content is wrapped to the pane width, so a resize needs a
 		// rebuild rather than just a reflow.
-		if pr, ok := m.selected(); ok {
-			m.detail.SetContent(m.detailContent(pr))
-		}
+		m.refreshDetail()
 	}
 	m.clampCursor()
 }

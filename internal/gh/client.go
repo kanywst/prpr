@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/cli/go-gh/v2/pkg/api"
 )
@@ -84,16 +85,36 @@ func (c *Client) Viewer(ctx context.Context) (login string, orgs []string, err e
 	return login, orgs, nil
 }
 
-const searchQuery = `
+// threadPage is how many review threads are read per pull request. GitHub has
+// no count of the unresolved ones, so they are counted here.
+const threadPage = 30
+
+// searchQuery takes the fields of one kind of hit. Pull requests and issues
+// are searched separately, and asking an issue search for pull request fields
+// would cost as many API points as if it had found some.
+//
+// mergeStateStatus is left out on purpose: GitHub works it out per pull
+// request while the search waits, which made a page of 60 take half again as
+// long. Detail reads it for the one that is selected.
+func searchQuery(fields string) string {
+	return `
 query($q: String!, $limit: Int!) {
+  rateLimit { remaining resetAt }
   search(query: $q, type: ISSUE, first: $limit) {
     issueCount
     nodes {
       __typename
-      ... on Issue {
+      ` + fields + `
+    }
+  }
+}`
+}
+
+var issueSearch = searchQuery(`... on Issue {
+        id
         number
         title
-        bodyText
+        body
         url
         createdAt
         updatedAt
@@ -102,11 +123,13 @@ query($q: String!, $limit: Int!) {
         repository { nameWithOwner }
         labels(first: 10) { nodes { name } }
         assignees(first: 10) { nodes { login } }
-      }
-      ... on PullRequest {
+      }`)
+
+var pullSearch = searchQuery(fmt.Sprintf(`... on PullRequest {
+        id
         number
         title
-        bodyText
+        body
         url
         isDraft
         createdAt
@@ -117,11 +140,18 @@ query($q: String!, $limit: Int!) {
         reviewDecision
         mergeable
         headRefName
+        headRefOid
         baseRefName
+        isCrossRepository
+        mergeQueueEntry { position state }
+        assignees(first: 10) { nodes { login } }
+        autoMergeRequest { enabledAt }
+        viewerLatestReview { state commit { oid } }
         comments { totalCount }
         author { __typename login }
-        repository { nameWithOwner }
+        repository { nameWithOwner viewerPermission }
         labels(first: 10) { nodes { name } }
+        reviewThreads(first: %d) { nodes { isResolved } }
         reviewRequests(first: 100) {
           nodes {
             requestedReviewer {
@@ -131,26 +161,59 @@ query($q: String!, $limit: Int!) {
             }
           }
         }
-        commits(last: 1) {
-          nodes { commit { statusCheckRollup { state } } }
+        statusCheckRollup {
+          state
+          contexts(first: 1) {
+            checkRunCountsByState { state count }
+            statusContextCountsByState { state count }
+          }
         }
-      }
-    }
-  }
-}`
+      }`, threadPage))
+
+// Quota is what is left of the hourly GraphQL budget, which prpr shares with
+// everything else that uses the same login. The zero value means unknown.
+type Quota struct {
+	Remaining int
+	ResetAt   time.Time
+}
+
+// Low reports whether so little is left that prpr should stop spending it on
+// automatic refreshes.
+func (q Quota) Low() bool { return !q.ResetAt.IsZero() && q.Remaining < lowQuota }
+
+// lowQuota leaves a tenth of the usual 5,000 an hour to the gh CLI and
+// whatever else shares the login.
+const lowQuota = 500
+
+type rateLimit struct {
+	Remaining int    `json:"remaining"`
+	ResetAt   string `json:"resetAt"`
+}
+
+type stateCount struct {
+	State string `json:"state"`
+	Count int    `json:"count"`
+}
+
+type checkCounts struct {
+	CheckRuns []stateCount `json:"checkRunCountsByState"`
+	Statuses  []stateCount `json:"statusContextCountsByState"`
+}
 
 type searchResponse struct {
-	Search struct {
+	RateLimit *rateLimit `json:"rateLimit"`
+	Search    struct {
 		IssueCount int          `json:"issueCount"`
 		Nodes      []searchNode `json:"nodes"`
 	} `json:"search"`
 }
 
 type searchNode struct {
+	ID           string `json:"id"`
 	Typename     string `json:"__typename"`
 	Number       int    `json:"number"`
 	Title        string `json:"title"`
-	BodyText     string `json:"bodyText"`
+	Body         string `json:"body"`
 	URL          string `json:"url"`
 	IsDraft      bool   `json:"isDraft"`
 	CreatedAt    string `json:"createdAt"`
@@ -159,7 +222,28 @@ type searchNode struct {
 	Deletions    int    `json:"deletions"`
 	ChangedFiles int    `json:"changedFiles"`
 	HeadRefName  string `json:"headRefName"`
+	HeadRefOid   string `json:"headRefOid"`
 	BaseRefName  string `json:"baseRefName"`
+
+	IsCrossRepository bool      `json:"isCrossRepository"`
+	AutoMergeRequest  *struct{} `json:"autoMergeRequest"`
+	// mergeQueueEntry is null outside a merge queue.
+	MergeQueueEntry *struct {
+		Position int    `json:"position"`
+		State    string `json:"state"`
+	} `json:"mergeQueueEntry"`
+	// viewerLatestReview is null until the viewer has reviewed.
+	ViewerLatestReview *struct {
+		State  string `json:"state"`
+		Commit *struct {
+			Oid string `json:"oid"`
+		} `json:"commit"`
+	} `json:"viewerLatestReview"`
+	ReviewThreads struct {
+		Nodes []struct {
+			IsResolved bool `json:"isResolved"`
+		} `json:"nodes"`
+	} `json:"reviewThreads"`
 	// reviewDecision is null in repositories without review requirements.
 	ReviewDecision *string `json:"reviewDecision"`
 	// mergeable is MERGEABLE, CONFLICTING or UNKNOWN.
@@ -173,7 +257,8 @@ type searchNode struct {
 		Login    string `json:"login"`
 	} `json:"author"`
 	Repository struct {
-		NameWithOwner string `json:"nameWithOwner"`
+		NameWithOwner    string `json:"nameWithOwner"`
+		ViewerPermission string `json:"viewerPermission"`
 	} `json:"repository"`
 	Labels struct {
 		Nodes []struct {
@@ -194,15 +279,11 @@ type searchNode struct {
 			} `json:"requestedReviewer"`
 		} `json:"nodes"`
 	} `json:"reviewRequests"`
-	Commits struct {
-		Nodes []struct {
-			Commit struct {
-				StatusCheckRollup *struct {
-					State string `json:"state"`
-				} `json:"statusCheckRollup"`
-			} `json:"commit"`
-		} `json:"nodes"`
-	} `json:"commits"`
+	// statusCheckRollup is null without any checks.
+	StatusCheckRollup *struct {
+		State    string      `json:"state"`
+		Contexts checkCounts `json:"contexts"`
+	} `json:"statusCheckRollup"`
 }
 
 // searchConcurrency bounds how many scope searches are in flight at once:
@@ -222,6 +303,7 @@ func (c *Client) Search(ctx context.Context, scopes []Scope) (Result, error) {
 	type answer struct {
 		prs     []PR
 		outcome Outcome
+		quota   Quota
 	}
 	answers := make([]answer, len(scopes))
 
@@ -234,34 +316,88 @@ func (c *Client) Search(ctx context.Context, scopes []Scope) (Result, error) {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			prs, total, partial, err := c.search(ctx, scope)
-			answers[i] = answer{prs: prs, outcome: Outcome{Scope: scope, Err: err, Total: total, Partial: partial}}
+			prs, total, partial, quota, err := c.search(ctx, scope)
+			answers[i] = answer{prs: prs, quota: quota, outcome: Outcome{Scope: scope, Err: err, Total: total, Partial: partial}}
 		}()
 	}
 	wg.Wait()
 
 	res := Result{Outcomes: make([]Outcome, 0, len(scopes))}
-	seen := make(map[string]bool)
+	seen := make(map[string]int)
 	var errs []error
 	for _, a := range answers {
 		res.Outcomes = append(res.Outcomes, a.outcome)
+		// The searches run side by side; the last one GitHub answered is the
+		// one that saw the least left.
+		if !a.quota.ResetAt.IsZero() && (res.Quota.ResetAt.IsZero() || a.quota.Remaining < res.Quota.Remaining) {
+			res.Quota = a.quota
+		}
 		if a.outcome.Err != nil {
 			errs = append(errs, a.outcome.Err)
 			continue
 		}
 		for _, pr := range a.prs {
-			if !seen[pr.Key()] {
-				seen[pr.Key()] = true
-				res.PRs = append(res.PRs, pr)
+			// Only the team search knows whose team it is.
+			pr.TeamReview = a.outcome.Scope.Kind == ScopeTeamReview
+			if i, ok := seen[pr.Key()]; ok {
+				res.PRs[i].TeamReview = res.PRs[i].TeamReview || pr.TeamReview
+				continue
 			}
+			seen[pr.Key()] = len(res.PRs)
+			res.PRs = append(res.PRs, pr)
 		}
 	}
 	if len(scopes) > 0 && len(errs) == len(scopes) {
 		return Result{}, errors.Join(errs...)
 	}
 
+	c.findBlocked(ctx, res.PRs)
 	SortPRs(res.PRs)
 	return res, nil
+}
+
+const blockedQuery = `
+query($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    ... on PullRequest { id mergeStateStatus }
+  }
+}`
+
+// maxBlockedLookups is how many IDs GitHub takes in one nodes query.
+const maxBlockedLookups = 100
+
+// findBlocked marks the pull requests that look ready to merge but are not.
+//
+// What the search returns cannot tell: a repository rule can hold a clean,
+// green, approved pull request back, and in some projects holds back every
+// one. mergeStateStatus knows, but is too slow to ask for on the whole list,
+// so it is asked for the few it would change the answer for. When the lookup
+// fails they are left as they look.
+func (c *Client) findBlocked(ctx context.Context, prs []PR) {
+	index := make(map[string]int)
+	var ids []string
+	for i, pr := range prs {
+		if pr.ID != "" && pr.looksReady() && len(ids) < maxBlockedLookups {
+			index[pr.ID] = i
+			ids = append(ids, pr.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	var resp struct {
+		Nodes []struct {
+			ID               string `json:"id"`
+			MergeStateStatus string `json:"mergeStateStatus"`
+		} `json:"nodes"`
+	}
+	// An error can still come with the nodes that were readable.
+	_ = c.gql.DoWithContext(ctx, blockedQuery, map[string]any{"ids": ids}, &resp)
+	for _, n := range resp.Nodes {
+		if i, ok := index[n.ID]; ok {
+			prs[i].Blocked = n.MergeStateStatus == "BLOCKED" || n.MergeStateStatus == "BEHIND"
+		}
+	}
 }
 
 // search runs a single scope, returning its pull requests, how many matched
@@ -271,12 +407,16 @@ func (c *Client) Search(ctx context.Context, scopes []Scope) (Result, error) {
 // an org enforcing SAML SSO, say) with the readable nodes, a null in place of
 // each unreadable one, and an error pointing at it. That is a partial answer,
 // not a failed one: keep what was readable.
-func (c *Client) search(ctx context.Context, scope Scope) (prs []PR, total int, partial bool, err error) {
+func (c *Client) search(ctx context.Context, scope Scope) (prs []PR, total int, partial bool, quota Quota, err error) {
 	vars := map[string]any{"q": scope.query(), "limit": SearchLimit}
+	query := pullSearch
+	if scope.Issues {
+		query = issueSearch
+	}
 	var resp searchResponse
-	if err := c.gql.DoWithContext(ctx, searchQuery, vars, &resp); err != nil {
+	if err := c.gql.DoWithContext(ctx, query, vars, &resp); err != nil {
 		if !nodeErrorsOnly(err) {
-			return nil, 0, false, fmt.Errorf("pull request search for %s failed: %w", scope, err)
+			return nil, 0, false, Quota{}, fmt.Errorf("pull request search for %s failed: %w", scope, err)
 		}
 		partial = true
 	}
@@ -286,7 +426,10 @@ func (c *Client) search(ctx context.Context, scope Scope) (prs []PR, total int, 
 			prs = append(prs, pr)
 		}
 	}
-	return prs, resp.Search.IssueCount, partial, nil
+	if r := resp.RateLimit; r != nil {
+		quota = Quota{Remaining: r.Remaining, ResetAt: parseTime(r.ResetAt)}
+	}
+	return prs, resp.Search.IssueCount, partial, quota, nil
 }
 
 // nodeErrorsOnly reports whether err is a GraphQL error response in which

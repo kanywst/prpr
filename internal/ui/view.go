@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -28,6 +29,10 @@ const (
 	minHeight = 12
 )
 
+// headerLines is how many rows sit above the list: the header, the tab bar,
+// the rule, and the column names.
+const headerLines = 4
+
 // View renders the whole program. Terminal-level settings (alt screen, mouse,
 // focus reporting, window title, cursor) are declared here rather than at
 // program construction, which is how Bubble Tea v2 wants them expressed.
@@ -41,11 +46,14 @@ func (m Model) View() tea.View {
 	return v
 }
 
-// windowTitle keeps the open count visible even when prpr is in a background
+// windowTitle keeps what waits on you, and the open count, visible even when prpr is in a background
 // tab.
 func (m Model) windowTitle() string {
 	if !m.ready {
 		return "prpr"
+	}
+	if n := m.turns().total(); n > 0 {
+		return fmt.Sprintf(m.s.TurnTitle, n, len(m.prs))
 	}
 	return fmt.Sprintf(m.s.OpenCount, len(m.prs))
 }
@@ -61,10 +69,9 @@ func (m Model) cursor2D() *tea.Cursor {
 		return nil
 	}
 	c.X = m.filterCursorX()
-	// Frame border + horizontal padding, then the filter's own label.
-	c.X += 2 + ansi.StringWidth(filterPrefix)
-	// The filter occupies the last content row, just above the bottom border.
-	c.Y += m.height - 2
+	// The margin, then the filter's own label.
+	c.X += margin + ansi.StringWidth(filterPrefix)
+	c.Y += m.height - 1
 	return c
 }
 
@@ -93,30 +100,38 @@ func (m Model) filterCursorX() int {
 	return min(ansi.StringWidth(string(runes[:pos])), m.filter.Width())
 }
 
-// render draws the framed UI.
+// margin is the blank column on either side of everything.
+const margin = 1
+
+// render draws the screen.
 func (m Model) render() string {
 	if m.width < minWidth || m.height < minHeight {
 		return m.tooSmallView()
 	}
 
 	mt := m.metrics()
-
-	sections := []string{
+	columnNames := ""
+	if !m.cozy && !mt.fullDetail && len(m.visible) > 0 {
+		columnNames = m.headerRow(mt.listW - 1)
+	}
+	body := strings.Join([]string{
 		m.headerView(mt),
-		m.ruleView(mt),
 		m.tabsView(mt),
-		"",
+		m.ruleView(mt),
+	}, "\n")
+	if mt.splitDetail {
+		// The detail pane starts level with the column names.
+		body += "\n" + m.splitView(mt, columnNames)
+	} else {
+		body += "\n" + columnNames + "\n" + m.bodyView(mt)
 	}
-	if band := m.farewellView(mt); band != "" {
-		sections = append(sections, band, "")
-	}
-	sections = append(sections, m.bodyView(mt), "", m.footerView())
+	body += "\n" + m.footerView()
 
-	// The frame is deliberately not given an explicit Width/Height: lipgloss
-	// counts the border inside Width, so sizing it by hand double-counts the
-	// frame. Instead every section is built to exactly innerW x innerH and the
-	// border is grown around it.
-	return m.theme.Frame.Render(lipgloss.JoinVertical(lipgloss.Left, sections...))
+	lines := strings.Split(body, "\n")
+	for i := range lines {
+		lines[i] = strings.Repeat(" ", margin) + lines[i]
+	}
+	return m.withOverlays(strings.Join(lines, "\n"))
 }
 
 // tooSmallView is what a terminal too small for the layout gets.
@@ -125,19 +140,48 @@ func (m Model) tooSmallView() string {
 	return lipgloss.Place(max(m.width, 1), max(m.height, 1), lipgloss.Center, lipgloss.Center, msg)
 }
 
-// headerView is the logo, the watched owners, and the refresh status.
+// headerView is the logo, what waits on the viewer, the watched owners, and
+// the refresh status.
 func (m Model) headerView(mt metrics) string {
-	logo := m.theme.Logo.Render("🌸 prpr")
-	status := m.statusView(mt.innerW - ansi.StringWidth(logo) - 2)
+	left := m.theme.Logo.Render("🌸 prpr")
+	status := m.statusView(mt.innerW - ansi.StringWidth(left) - 2)
+	room := mt.innerW - ansi.StringWidth(left) - ansi.StringWidth(status) - 2
 
-	room := mt.innerW - ansi.StringWidth(logo) - ansi.StringWidth(status) - 2
-	owners := ""
-	if room > 4 && len(m.owners) > 0 {
-		owners = m.theme.Owners.Render(truncate(strings.Join(m.owners, " · "), room))
+	if turns := m.turnsView(); turns != "" && ansi.StringWidth(turns)+2 <= room {
+		left += "  " + turns
+		room -= ansi.StringWidth(turns) + 2
 	}
-
-	left := logo + "  " + owners
+	if room > 8 && len(m.owners) > 0 {
+		left += "  " + m.theme.PartyFade.Render(truncate(strings.Join(m.owners, " · "), room-2))
+	}
 	return pad(left, mt.innerW-ansi.StringWidth(status)) + status
+}
+
+// turnsView counts what waits on the viewer.
+func (m Model) turnsView() string {
+	if !m.ready || m.me == "" {
+		return ""
+	}
+	n := m.turns()
+	if n.total() == 0 {
+		return m.theme.Owners.Render("✨ " + m.s.TurnNone)
+	}
+	var parts []string
+	for _, part := range []struct {
+		count int
+		text  string
+		next  gh.Next
+	}{
+		{n.review, m.s.TurnReview, gh.NextReview},
+		{n.fix, m.s.TurnFix, gh.NextFixChecks},
+		{n.merge, m.s.TurnMerge, gh.NextMerge},
+	} {
+		if part.count > 0 {
+			style := lipgloss.NewStyle().Bold(true).Foreground(m.theme.nextColor(part.next))
+			parts = append(parts, style.Render(fmt.Sprintf(part.text, part.count)))
+		}
+	}
+	return strings.Join(parts, m.theme.TabDivider.Render(" · "))
 }
 
 // statusView is the right side of the header: what prpr is doing right now,
@@ -161,6 +205,8 @@ func (m Model) liveStatus(width int) string {
 	switch {
 	case m.flash != "":
 		return m.theme.Status.Render("✨ " + m.flash)
+	case m.loading && !m.motion:
+		return m.theme.Status.Render("⟳" + m.s.Collecting)
 	case m.loading:
 		return m.spinner.View() + m.theme.Status.Render(m.s.Collecting)
 	case m.lastErr != nil:
@@ -170,11 +216,7 @@ func (m Model) liveStatus(width int) string {
 	case m.lastFetch.IsZero():
 		return m.theme.Status.Render("⟳ …")
 	default:
-		left := m.nextFetchIn()
-		if left < 0 {
-			left = 0
-		}
-		countdown := m.theme.Status.Render(fmt.Sprintf("⟳ %ds", int(left.Seconds())+1))
+		countdown := m.theme.Status.Render("⟳ " + m.freshness())
 		if warn := m.warning(); warn != "" {
 			// The warning gives way before the countdown does.
 			room := min(maxWarningWidth, width-ansi.StringWidth(countdown)-2)
@@ -185,6 +227,20 @@ func (m Model) liveStatus(width int) string {
 		}
 		return countdown
 	}
+}
+
+// freshness is how old the list is. It moves in steps of ten seconds: a number
+// that changes every second is the one thing on a still screen the eye cannot
+// leave alone.
+func (m Model) freshness() string {
+	age := m.now.Sub(m.lastFetch)
+	if age >= time.Minute {
+		return fmt.Sprintf(m.s.AgeAgo, humanAge(age, m.s))
+	}
+	if tens := int(age.Seconds()) / 10 * 10; tens > 0 {
+		return fmt.Sprintf(m.s.AgeAgo, fmt.Sprintf(m.s.AgeSec, tens))
+	}
+	return m.s.AgeNow
 }
 
 // maxWarningWidth keeps a long list of failed scopes from pushing the owner
@@ -218,6 +274,8 @@ func (m Model) warning() string {
 		}
 	}
 	switch {
+	case m.quota.Low() && m.now.Before(m.quota.ResetAt):
+		return fmt.Sprintf(m.s.WarnQuota, m.quota.ResetAt.Local().Format("15:04"))
 	case len(failed) > 0:
 		return fmt.Sprintf(m.s.WarnFailed, strings.Join(failed, ", "))
 	case len(partial) > 0:
@@ -234,86 +292,129 @@ func (m Model) ruleView(mt metrics) string {
 	return m.theme.Rule.Render(strings.Repeat(ruleGlyph, mt.innerW))
 }
 
-// tabsView is the tab bar, with a live count per tab and the active filter.
-func (m Model) tabsView(mt metrics) string {
-	counts := m.counts()
+// tabSpan is one tab as drawn: where it starts within the row, and how wide
+// it is, so that a click can be matched to it.
+type tabSpan struct {
+	id       tabID
+	x, width int
+	text     string
+}
 
-	tabs := m.tabs()
-	parts := make([]string, 0, len(tabs))
-	for _, t := range tabs {
-		label, count := t.label(m.s, m.issues), fmt.Sprintf(" %d", counts[t])
-		if t == m.tab {
-			parts = append(parts, m.theme.TabActive.Render("▸ "+label)+m.theme.TabSelected.Render(count))
-		} else {
-			parts = append(parts, m.theme.TabIdle.Render(label)+m.theme.TabCount.Render(count))
+// tabGap separates two tabs.
+const tabGap = 2
+
+// tabSpans lays the tabs out in width cells. When they do not all fit, the
+// leading ones give way until the active one is on screen: a tab bar that does
+// not show where you are is no use.
+func (m Model) tabSpans(width int) []tabSpan {
+	counts, tabs := m.counts(), m.tabs()
+	all := make([]tabSpan, len(tabs))
+	active := 0
+	for i, id := range tabs {
+		label, count := id.label(m.s, m.issues), fmt.Sprintf(" %d", counts[id])
+		text := m.theme.TabCount.Render(strconv.Itoa(i+1)+" ") + m.theme.TabIdle.Render(label) + m.theme.TabCount.Render(count)
+		if id == m.tab {
+			active = i
+			text = m.theme.TabActive.Render("▸ "+label) + m.theme.TabSelected.Render(count)
 		}
+		all[i] = tabSpan{id: id, text: text, width: ansi.StringWidth(text)}
 	}
-	left := strings.Join(parts, m.theme.TabDivider.Render("  │  "))
+	first := 0
+	for first < active && spansWidth(all[first:active+1]) > width {
+		first++
+	}
+	x := 0
+	out := all[first:first]
+	for _, s := range all[first:] {
+		if len(out) > 0 && x+s.width > width {
+			break
+		}
+		s.x = x
+		x += s.width + tabGap
+		out = append(out, s)
+	}
+	return out
+}
 
-	var marks []string
-	if label := m.order.label(m.s); label != "" {
-		marks = append(marks, m.theme.FilterIcon.Render("↕ "+label))
+func spansWidth(spans []tabSpan) int {
+	w := -tabGap
+	for _, s := range spans {
+		w += s.width + tabGap
 	}
+	return w
+}
+
+// tabMarks is the right end of the tab row: the order, the active filter, and
+// how many pull requests are hidden.
+func (m Model) tabMarks(width int) string {
+	var marks []string
 	if q := m.filter.Value(); q != "" && m.mode != modeFilter {
 		marks = append(marks, m.theme.FilterIcon.Render("🔍 "+truncate(q, 20)))
 	}
+	if n := m.hiddenCount(); n > 0 {
+		marks = append(marks, m.theme.Owners.Render(hiddenIcon+" "+fmt.Sprintf(m.s.HiddenCount, n)))
+	}
+	if m.order != m.defaultOrder {
+		marks = append(marks, m.theme.FilterIcon.Render("↕ "+m.order.label(m.s)))
+	}
 	// The marks give way to the tabs: they take at most half the row.
-	right := truncate(strings.Join(marks, "  "), mt.innerW/2)
-	if right == "" {
-		return truncate(left, mt.innerW)
-	}
-	return pad(truncate(left, mt.innerW-ansi.StringWidth(right)-1), mt.innerW-ansi.StringWidth(right)) + right
+	return truncate(strings.Join(marks, "  "), width/2)
 }
 
-// farewellView is the goodbye band: pull requests that just left the list.
-func (m Model) farewellView(mt metrics) string {
-	if mt.farewells == 0 {
-		return ""
+// tabsRoom is how much of the tab row the tabs themselves get.
+func (m Model) tabsRoom(mt metrics) int {
+	if w := ansi.StringWidth(m.tabMarks(mt.innerW)); w > 0 {
+		return mt.innerW - w - 1
 	}
+	return mt.innerW
+}
 
-	sparkles := []string{"✨", "🌟", "💫", "⭐"}
-	frame := sparkles[int(m.now.UnixNano()/int64(300*time.Millisecond))%len(sparkles)]
+// tabsView is the tab bar, with a live count per tab.
+func (m Model) tabsView(mt metrics) string {
+	room := m.tabsRoom(mt)
+	spans := m.tabSpans(room)
+	parts := make([]string, len(spans))
+	for i, s := range spans {
+		parts[i] = s.text
+	}
+	left := truncate(strings.Join(parts, strings.Repeat(" ", tabGap)), room)
+	if len(spans) < len(m.tabs()) && ansi.StringWidth(left)+2 <= room {
+		left += m.theme.TabCount.Render(" …")
+	}
+	right := m.tabMarks(mt.innerW)
+	return pad(left, mt.innerW-ansi.StringWidth(right)) + right
+}
 
-	lines := make([]string, 0, mt.farewells)
-	for _, f := range m.farewells[len(m.farewells)-mt.farewells:] {
-		icon, word := stateWord(f.state, m.s)
-		style := m.theme.Party
-		if m.now.Sub(f.born) > farewellFade {
-			style = m.theme.PartyFade
+// splitView is the list with the detail pane beside it.
+func (m Model) splitView(mt metrics, columnNames string) string {
+	left := strings.Split(pad(columnNames, mt.listW)+"\n"+m.listView(mt, mt.listW), "\n")
+	right := strings.Split(m.detailPane(mt.detailH, mt.detailW), "\n")
+	for i := range left {
+		line := ""
+		if i < len(right) {
+			line = right[i]
 		}
-		text := fmt.Sprintf("%s %s %s#%d %s %s",
-			frame, icon, f.pr.Repo, f.pr.Number, truncate(f.pr.Title, max(mt.innerW/3, 10)), word)
-		lines = append(lines, truncate(style.Render(text), mt.innerW))
+		left[i] = pad(left[i], mt.listW) + " " + m.theme.Rule.Render("│") + " " + line
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(left, "\n")
 }
 
-// bodyView is the list, the detail pane, or both.
+// bodyView is the list, the detail pane, or one above the other.
 func (m Model) bodyView(mt metrics) string {
 	switch {
 	case mt.fullDetail:
-		return m.detailPane(mt, mt.innerW)
-	case mt.splitDetail:
-		bar := make([]string, mt.listH)
-		for i := range bar {
-			bar[i] = m.theme.Rule.Render("│")
-		}
-		sep := strings.Join(bar, "\n")
-		return lipgloss.JoinHorizontal(
-			lipgloss.Top,
-			m.listView(mt, mt.listW),
-			" "+sep+" ",
-			m.detailPane(mt, mt.detailW),
-		)
+		return m.detailPane(mt.detailH, mt.innerW)
+	case mt.stackDetail:
+		return m.listView(mt, mt.innerW) + "\n" + m.ruleView(mt) + "\n" + m.detailPane(mt.detailH, mt.innerW)
 	default:
 		return m.listView(mt, mt.innerW)
 	}
 }
 
 // detailPane renders the scrollable detail viewport.
-func (m Model) detailPane(mt metrics, width int) string {
+func (m Model) detailPane(height, width int) string {
 	if _, ok := m.selected(); !ok {
-		return m.centered(width, mt.listH, m.theme.Empty.Render(m.s.NothingSelected))
+		return m.centered(width, height, m.theme.Empty.Render(m.s.NothingSelected))
 	}
 	return m.detail.View()
 }
@@ -336,8 +437,8 @@ func (m Model) listView(mt metrics, width int) string {
 	lines := make([]string, 0, mt.listH)
 	end := min(m.offset+mt.rows, len(m.visible))
 	for i := m.offset; i < end; i++ {
-		lines = append(lines, m.rowView(m.visible[i], i == m.cursor, rowWidth, mt.rowLines == compactRowLines)...)
-		if mt.rowLines == roomyRowLines && i < end-1 {
+		lines = append(lines, m.rowView(m.visible[i], i == m.cursor, rowWidth, m.cozy)...)
+		if m.cozy && i < end-1 {
 			lines = append(lines, "")
 		}
 	}
@@ -377,6 +478,8 @@ func (m Model) emptyMessage() string {
 		return m.s.EmptyDraft
 	case tabBots:
 		return m.s.EmptyBots
+	case tabDone:
+		return m.s.EmptyDone
 	default:
 		return m.s.EmptyAll
 	}
@@ -401,140 +504,56 @@ func (m Model) scrollbar(mt metrics, height int) []string {
 	return out
 }
 
-// rowView renders one pull request as either one or three lines.
-func (m Model) rowView(pr gh.PR, selected bool, width int, compact bool) []string {
-	pointer := "  "
-	titleStyle, metaStyle := m.theme.Title, m.theme.Meta
-	if selected {
-		pointer = m.theme.Pointer.Render("▸ ")
-		titleStyle, metaStyle = m.theme.TitleOn, m.theme.MetaOn
-	}
-
-	icons := kindIcon(pr)
-	switch {
-	case m.arrived[pr.Key()]:
-		icons = arrivedIcon + icons
-	case m.changed[pr.Key()]:
-		icons = changedIcon + icons
-	}
-	number := m.theme.Number.Render(fmt.Sprintf("#%d", pr.Number))
-
-	if compact {
-		repo := m.theme.RepoTag.Render(truncate(pr.Repo, max(width/4, 8)))
-		head := fmt.Sprintf("%s%s %s ", pointer, icons, number)
-		room := width - ansi.StringWidth(head) - ansi.StringWidth(repo) - 2
-		title := titleStyle.Render(truncate(pr.Title, max(room, 4)))
-		return []string{pad(head+title, width-ansi.StringWidth(repo)-1) + repo}
-	}
-
-	head := fmt.Sprintf("%s%s %s ", pointer, number, icons)
-	title := titleStyle.Render(truncate(pr.Title, max(width-ansi.StringWidth(head)-1, 4)))
-
-	author := pr.Author
-	if author == "" {
-		author = "?"
-	}
-	meta := []string{
-		"👤 " + author,
-		"⏱ " + humanAge(m.now.Sub(pr.UpdatedAt), m.s),
-	}
-	if !pr.IsIssue {
-		meta = append(meta, "📈 "+m.theme.Additions.Render(fmt.Sprintf("+%d", pr.Additions))+
-			"/"+m.theme.Deletions.Render(fmt.Sprintf("-%d", pr.Deletions)))
-	}
-	meta = append(meta, "💬 "+fmt.Sprintf("%d", pr.Comments))
-	repo := m.theme.RepoTag.Render(truncate(pr.Repo, max(width/3, 10)))
-
-	metaLine := "     " + metaStyle.Render(strings.Join(meta, "  "))
-	metaLine = pad(truncate(metaLine, width-ansi.StringWidth(repo)-1), width-ansi.StringWidth(repo)) + repo
-
-	return []string{head + title, metaLine}
-}
-
-// detailContent builds the text shown in the detail viewport.
-func (m Model) detailContent(pr gh.PR) string {
-	width := max(m.metrics().detailW, 20)
-	t := m.theme
-
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s %s\n", t.Number.Render(fmt.Sprintf("#%d", pr.Number)),
-		t.TitleOn.Render(truncate(pr.Title, width-8)))
-	fmt.Fprintf(&b, "%s\n\n", t.RepoTag.Render(pr.Repo))
-
-	row := func(key, value string) {
-		if value == "" {
-			return
-		}
-		fmt.Fprintf(&b, "%s %s\n", t.DetailKey.Render(key), t.Detail.Render(value))
-	}
-
-	state := issueIcon + " " + m.s.IssueWord
-	if !pr.IsIssue {
-		state = checkIcon(pr.Check, pr.IsDraft) + " " + checkWord(pr.Check, pr.IsDraft, m.s)
-		if r := reviewIcon(pr.Review); r != "" {
-			state += "   " + r + " " + reviewWord(pr.Review, m.s)
-		}
-		if c := mergeIcon(pr); c != "" {
-			state += "   " + c + " " + m.s.Conflicting
-		}
-	}
-	ago := func(at time.Time) string {
-		// "just now" already says when; "just now ago" does not read.
-		if d := m.now.Sub(at); d >= time.Minute {
-			return fmt.Sprintf(m.s.AgeAgo, humanAge(d, m.s))
-		}
-		return m.s.AgeNow
-	}
-	row(m.s.DetailState, state)
-	row(m.s.DetailAuthor, pr.Author)
-	row(m.s.DetailUpdated, ago(pr.UpdatedAt))
-	row(m.s.DetailCreated, ago(pr.CreatedAt))
-	if !pr.IsIssue {
-		row(m.s.DetailBranch, pr.HeadRef+" → "+pr.BaseRef)
-		row(m.s.DetailDiff, fmt.Sprintf("+%d / -%d  %s",
-			pr.Additions, pr.Deletions, fmt.Sprintf(m.s.FilesSuffix, pr.ChangedFiles)))
-	}
-	row(m.s.DetailComments, strconv.Itoa(pr.Comments))
-	if len(pr.Labels) > 0 {
-		row(m.s.DetailLabels, strings.Join(pr.Labels, ", "))
-	}
-	if len(pr.Reviewers) > 0 {
-		row(m.s.DetailReviewers, strings.Join(pr.Reviewers, ", "))
-	}
-	if len(pr.Assignees) > 0 {
-		row(m.s.DetailAssignees, strings.Join(pr.Assignees, ", "))
-	}
-	row(m.s.DetailURL, pr.URL)
-
-	if body := strings.TrimSpace(pr.Body); body != "" {
-		b.WriteString("\n" + t.Rule.Render(strings.Repeat(ruleGlyph, width)) + "\n\n")
-		b.WriteString(t.DetailBody.Render(lipgloss.Wrap(body, width, "")))
-	}
-	return b.String()
-}
-
-// footerView is the filter input while filtering, and the help otherwise.
-//
-// Both are clamped here rather than trusted to clamp themselves: the help
-// bubble's own truncation does not always respect the width it was given, and
-// one over-wide line widens the whole frame past the terminal.
+// footerView is the filter input while filtering, and otherwise what the keys
+// do and where in the list the cursor is.
 func (m Model) footerView() string {
-	var raw string
+	width := m.innerWidth()
 	if m.mode == modeFilter {
-		raw = m.theme.FilterIcon.Render(filterPrefix) + m.filter.View()
-	} else {
-		raw = m.help.View(m.keys)
+		input := m.theme.FilterIcon.Render(filterPrefix) + m.filter.View()
+		hint := m.filterHint(width - filterWidth(width) - ansi.StringWidth(filterPrefix) - 2)
+		return truncate(pad(input, width-ansi.StringWidth(hint)), width-ansi.StringWidth(hint)) + hint
 	}
 
-	width := m.innerWidth()
-	lines := strings.Split(raw, "\n")
-	for i, line := range lines {
-		lines[i] = truncate(line, width)
+	position := ""
+	if len(m.visible) > 0 {
+		position = m.theme.Owners.Render(fmt.Sprintf("%d/%d", m.cursor+1, len(m.visible)))
 	}
-	return strings.Join(lines, "\n")
+	room := width - ansi.StringWidth(position) - 2
+	// The two keys that explain and end the program always stay.
+	tail := []string{m.hint(m.keys.Help), m.hint(m.keys.Quit)}
+	var parts []string
+	for _, b := range m.keys.hints() {
+		next := append(slices.Clone(parts), m.hint(b))
+		if ansi.StringWidth(strings.Join(append(slices.Clone(next), tail...), "  ")) > room {
+			break
+		}
+		parts = next
+	}
+	left := truncate(strings.Join(append(parts, tail...), "  "), room)
+	return pad(left, width-ansi.StringWidth(position)) + position
 }
 
-// centered places content in the middle of a width x height box.
+// hint renders one key and what it does.
+func (m Model) hint(b key.Binding) string {
+	return m.theme.Key.Render(b.Help().Key) + " " + m.theme.Owners.Render(b.Help().Desc)
+}
+
+// filterWidth is how much of the footer the filter input gets, leaving the
+// rest to the hint.
+func filterWidth(width int) int { return max(width*3/5-ansi.StringWidth(filterPrefix), 10) }
+
+// filterHint is what the last word could become, or failing that, how much the
+// filter lets through.
+func (m Model) filterHint(width int) string {
+	if options := completions(m.filter.Value()); len(options) > 0 {
+		return truncate(m.theme.Key.Render("⇥ "+options[0])+
+			m.theme.PartyFade.Render(" "+strings.Join(options[1:], " ")), width)
+	}
+	return truncate(m.theme.Owners.Render(fmt.Sprintf("%d/%d", len(m.visible), m.unfilteredCount())), width)
+}
+
+// centered wraps content and places it in the middle of a width x height box.
 func (m Model) centered(width, height int, content string) string {
+	content = lipgloss.NewStyle().Align(lipgloss.Center).Render(lipgloss.Wrap(content, max(width, 1), ""))
 	return lipgloss.Place(max(width, 1), max(height, 1), lipgloss.Center, lipgloss.Center, content)
 }

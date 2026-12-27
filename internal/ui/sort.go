@@ -20,25 +20,45 @@ const (
 	// sortRepo groups pull requests by repository, keeping the updated order
 	// inside each one.
 	sortRepo
+	// sortNext puts what waits on the viewer on top. It is what prpr starts
+	// in unless the config file says otherwise.
+	sortNext
 	sortOrders
 )
+
+// ParseSort resolves the sort setting of the config file.
+func ParseSort(s string) sortOrder {
+	switch s {
+	case "updated":
+		return sortUpdated
+	case "oldest":
+		return sortOldest
+	case "repo":
+		return sortRepo
+	default:
+		return sortNext
+	}
+}
 
 // next is the order the sort key cycles to.
 func (o sortOrder) next() sortOrder { return (o + 1) % sortOrders }
 
-// label names the order for the tab row; the default has none.
+// label names the order for the tab row.
 func (o sortOrder) label(s Strings) string {
 	switch o {
 	case sortOldest:
 		return s.SortOldest
 	case sortRepo:
 		return s.SortRepo
+	case sortNext:
+		return s.SortNext
 	default:
-		return ""
+		return s.SortUpdated
 	}
 }
 
-// sort reorders prs in place. It is stable, so ties keep the updated order
+// sort reorders prs in place, for the orders that need only the pull requests
+// themselves; Model.sortByNext does the other. It is stable, so ties keep the updated order
 // the list arrived in.
 func (o sortOrder) sort(prs []gh.PR) {
 	switch o {

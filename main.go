@@ -17,6 +17,7 @@ import (
 	"github.com/kanywst/prpr/internal/config"
 	"github.com/kanywst/prpr/internal/demo"
 	"github.com/kanywst/prpr/internal/gh"
+	"github.com/kanywst/prpr/internal/state"
 	"github.com/kanywst/prpr/internal/ui"
 )
 
@@ -137,12 +138,23 @@ func run(args []string) error {
 		Lang:           parsed,
 		Authored:       cfg.Authored,
 		ReviewRequests: cfg.ReviewRequests,
+		TeamReviews:    cfg.TeamReviews,
 		Issues:         cfg.Issues,
+		Sort:           cfg.Sort,
+		Cozy:           cfg.Density == "cozy",
+		TextIcons:      cfg.Icons == "text",
+		Still:          !cfg.Motion,
+		Notify:         cfg.Notify,
 	}
 	// The demo never touches the cache: its fixtures would overwrite the real
 	// list, and a recording must not start from whatever was cached.
 	if cfg.Cache && !*demoMode {
 		wireCache(&uiCfg)
+	}
+	if !*demoMode {
+		if err := wireState(&uiCfg); err != nil {
+			return err
+		}
 	}
 	model := ui.New(uiCfg)
 
@@ -177,6 +189,21 @@ func wireCache(c *ui.Config) {
 		c.Cached = &snap
 	}
 	c.SaveCache = func(s cache.Snapshot) error { return cache.Save(path, s) }
+}
+
+// wireState hands the model what earlier runs remembered, and a way to store
+// what this one adds. An unreadable file stops prpr rather than being replaced:
+// what it holds cannot be fetched again.
+func wireState(c *ui.Config) error {
+	path, err := state.Path()
+	if err != nil {
+		return err
+	}
+	if c.State, err = state.Load(path); err != nil {
+		return err
+	}
+	c.SaveState = func(s state.State) error { return state.Save(path, s) }
+	return nil
 }
 
 // newFetcher picks the live GitHub client, or the fixture one behind --demo.

@@ -20,6 +20,9 @@ const (
 	// out, matching what PR.AwaitsReviewFrom counts. For issues it is every
 	// open issue assigned to the user: the issue's version of "your move".
 	ScopeReviewRequested
+	// ScopeTeamReview is every open pull request that asks one of a user's
+	// teams for a review.
+	ScopeTeamReview
 )
 
 // Scope is one search prpr runs on every refresh. A refresh is the union of
@@ -44,6 +47,42 @@ func ReviewRequestedScope(login string) Scope {
 	return Scope{Kind: ScopeReviewRequested, Login: login}
 }
 
+// TeamReviewScope searches the pull requests awaiting a review from any team
+// login is on.
+func TeamReviewScope(login string) Scope { return Scope{Kind: ScopeTeamReview, Login: login} }
+
+// Wide is what a refresh searches on top of the watched owners.
+type Wide struct {
+	Authored       bool // what the viewer opened, anywhere
+	ReviewRequests bool // what asks the viewer for a review, anywhere
+	TeamReviews    bool // what asks one of the viewer's teams for a review
+	Issues         bool // the same again for issues
+}
+
+// Scopes is everything one refresh searches for the viewer me.
+func Scopes(owners []string, me string, w Wide) []Scope {
+	out := make([]Scope, 0, len(owners)+2)
+	for _, o := range owners {
+		out = append(out, OwnerScope(o))
+	}
+	if me != "" && w.Authored {
+		out = append(out, AuthorScope(me))
+	}
+	if me != "" && w.ReviewRequests {
+		out = append(out, ReviewRequestedScope(me))
+	}
+	if w.Issues {
+		for _, s := range out {
+			out = append(out, s.ForIssues())
+		}
+	}
+	// An issue is never put to a team.
+	if me != "" && w.TeamReviews {
+		out = append(out, TeamReviewScope(me))
+	}
+	return out
+}
+
 // ForIssues is the same scope, searching issues instead of pull requests.
 func (s Scope) ForIssues() Scope {
 	s.Issues = true
@@ -59,6 +98,8 @@ func (s Scope) String() string {
 		name = "author:" + s.Login
 	case s.Kind == ScopeReviewRequested && s.Issues:
 		return "assignee:" + s.Login
+	case s.Kind == ScopeTeamReview:
+		name = "team-review-requested:" + s.Login
 	case s.Kind == ScopeReviewRequested:
 		name = "review-requested:" + s.Login
 	}
@@ -79,6 +120,8 @@ func (s Scope) query() string {
 		qualifier = "author"
 	case s.Kind == ScopeReviewRequested && s.Issues:
 		qualifier = "assignee"
+	case s.Kind == ScopeTeamReview:
+		qualifier = "team-review-requested-user"
 	case s.Kind == ScopeReviewRequested:
 		qualifier = "user-review-requested"
 	}
@@ -97,7 +140,9 @@ func (s Scope) Covers(pr PR) bool {
 	case ScopeAuthor:
 		return pr.AuthoredBy(s.Login)
 	case ScopeReviewRequested:
-		return pr.WaitsOn(s.Login)
+		return pr.AwaitsReviewFrom(s.Login) || pr.AssignedTo(s.Login)
+	case ScopeTeamReview:
+		return pr.TeamReview
 	default:
 		return strings.EqualFold(pr.Owner(), s.Login)
 	}
@@ -126,6 +171,8 @@ func (o Outcome) Truncated() bool { return o.Err == nil && o.Total > SearchLimit
 type Result struct {
 	PRs      []PR
 	Outcomes []Outcome
+	// Quota is what the refresh left of the API budget.
+	Quota Quota
 }
 
 // Unsure reports whether pr's absence from this result says nothing about
@@ -162,7 +209,7 @@ func (r Result) ReviewOnly(pr PR) bool {
 		if !o.Scope.Covers(pr) {
 			continue
 		}
-		if o.Scope.Kind != ScopeReviewRequested {
+		if o.Scope.Kind != ScopeReviewRequested && o.Scope.Kind != ScopeTeamReview {
 			return false
 		}
 		review = true

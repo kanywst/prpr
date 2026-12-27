@@ -24,6 +24,9 @@ type fakeFetcher struct {
 	calls  int
 	states map[string]gh.State
 	err    error
+
+	detail   gh.Detail
+	detailed []string
 }
 
 func (f *fakeFetcher) Viewer(context.Context) (login string, orgs []string, err error) {
@@ -54,6 +57,11 @@ func (f *fakeFetcher) State(_ context.Context, repo string, number int) (gh.Stat
 	return gh.StateOpen, nil
 }
 
+func (f *fakeFetcher) Detail(_ context.Context, repo string, number int) (gh.Detail, error) {
+	f.detailed = append(f.detailed, gh.PR{Repo: repo, Number: number}.Key())
+	return f.detail, f.err
+}
+
 // step applies one message and asserts the model type came back intact.
 func step(t *testing.T, m Model, msg tea.Msg) (Model, tea.Cmd) {
 	t.Helper()
@@ -63,6 +71,15 @@ func step(t *testing.T, m Model, msg tea.Msg) (Model, tea.Cmd) {
 		t.Fatalf("Update returned %T, want ui.Model", next)
 	}
 	return got, cmd
+}
+
+// rest lets the cursor settle on the row it is on, as if the user had paused
+// there.
+func rest(t *testing.T, m Model) Model {
+	t.Helper()
+	pr, _ := m.selected()
+	m, _ = step(t, m, settleMsg{pr.Key()})
+	return m
 }
 
 // drain runs a command to completion, flattening batches into a message list.
@@ -1022,7 +1039,7 @@ func TestIssuesTabHiddenWhenIssuesAreOff(t *testing.T) {
 		seen[tab] = true
 		tab = tab.step(m.tabs(), 1)
 	}
-	if seen[tabIssues] || tabAll.step(m.tabs(), -1) != tabBots {
+	if seen[tabIssues] || tabAll.step(m.tabs(), -1) != tabDone {
 		t.Errorf("cycling visited %v", seen)
 	}
 }
@@ -1043,9 +1060,11 @@ func manyPRs(n int, now time.Time) []gh.PR {
 func TestClickBelowTheLastRowSelectsNothing(t *testing.T) {
 	// The list is padded below its last whole row. A click there must not
 	// select the next pull request down, which is not drawn.
-	m := loadedModel(t, 120, 40, manyPRs(30, time.Now()))
+	m := loadedModel(t, 120, 42, manyPRs(30, time.Now()))
+	m.cozy = true
+	m.applySize()
 	mt := m.metrics()
-	if mt.listH <= mt.rows*mt.rowLines {
+	if mt.listH < mt.rows*mt.rowLines {
 		t.Fatalf("setup: listH=%d rows=%d rowLines=%d leaves no padding", mt.listH, mt.rows, mt.rowLines)
 	}
 	y := m.listTop() + mt.listH - 1
@@ -1056,7 +1075,7 @@ func TestClickBelowTheLastRowSelectsNothing(t *testing.T) {
 }
 
 func TestClickInTheSplitDetailPaneKeepsTheSelection(t *testing.T) {
-	m := loadedModel(t, 120, 40, manyPRs(5, time.Now()))
+	m := loadedModel(t, 140, 40, manyPRs(5, time.Now()))
 	m, _ = step(t, m, tea.KeyPressMsg{Code: 'd', Text: "d"})
 	mt := m.metrics()
 	if !mt.splitDetail {
@@ -1134,7 +1153,7 @@ func TestOverlappingLookupsWaveAtAWithheldPROnce(t *testing.T) {
 func TestWheelOverTheSeparatorScrollsTheDetailPane(t *testing.T) {
 	// The wheel and a click must agree on where the list ends: the first
 	// separator column is not the list.
-	m := loadedModel(t, 120, 40, manyPRs(5, time.Now()))
+	m := loadedModel(t, 140, 40, manyPRs(5, time.Now()))
 	m, _ = step(t, m, tea.KeyPressMsg{Code: 'd', Text: "d"})
 	mt := m.metrics()
 	if !mt.splitDetail {
@@ -1178,6 +1197,10 @@ func TestArrivalsAreMarkedUntilTheCursorReachesThem(t *testing.T) {
 	if pr, _ := m.selected(); pr.Number != 128 {
 		t.Fatalf("cursor on #%d, want #128", pr.Number)
 	}
+	if !m.arrived["0-draft/api#128"] {
+		t.Error("passing over a row already counted as seeing it")
+	}
+	m = rest(t, m)
 	if len(m.arrived) != 0 {
 		t.Errorf("arrived = %v after the cursor reached it, want none", m.arrived)
 	}
@@ -1190,11 +1213,11 @@ func TestChangesAreMarkedUntilTheCursorReachesThem(t *testing.T) {
 	m, _ = step(t, m, ownersMsg{me: "kanywst", owners: []string{"kanywst", "0-draft"}})
 	m, _ = step(t, m, prsMsg{res: gh.Result{PRs: all}, at: now})
 
-	// #127's checks finish. #12's fail to pending too, but it is a draft and
-	// its row shows 📝 either way, so that is not a change worth a mark.
+	// #127's checks finish. #12's go from failed to errored, which the row
+	// shows as the same red, so that is not a change worth a mark.
 	next := slices.Clone(all)
 	next[1].Check = gh.CheckSuccess
-	next[2].Check = gh.CheckPending
+	next[2].Check = gh.CheckError
 	m, _ = step(t, m, prsMsg{res: gh.Result{PRs: next}, at: now.Add(time.Minute)})
 	if !m.changed["0-draft/api#127"] || len(m.changed) != 1 {
 		t.Fatalf("changed = %v, want only #127", m.changed)
@@ -1214,6 +1237,7 @@ func TestChangesAreMarkedUntilTheCursorReachesThem(t *testing.T) {
 	if pr, _ := m.selected(); pr.Number != 127 {
 		t.Fatalf("cursor on #%d, want #127", pr.Number)
 	}
+	m = rest(t, m)
 	if len(m.changed) != 0 {
 		t.Errorf("changed = %v after the cursor reached it, want none", m.changed)
 	}
@@ -1312,6 +1336,7 @@ func TestSwitchingTabsSeesTheRowItLandsOn(t *testing.T) {
 	if pr, _ := m.selected(); pr.Number != 127 {
 		t.Fatalf("review tab opens on #%d, want #127", pr.Number)
 	}
+	m = rest(t, m)
 	if m.arrived["0-draft/api#127"] {
 		t.Error("the row the tab opened on is still marked")
 	}
@@ -1340,6 +1365,7 @@ func TestAConflictIsAChangeAndSurvivesAnUnknownMergeable(t *testing.T) {
 	m, _ = step(t, m, tea.KeyPressMsg{Code: 'g', Text: "g"})
 	m, _ = step(t, m, tea.KeyPressMsg{Code: 'j', Text: "j"})
 	m, _ = step(t, m, tea.KeyPressMsg{Code: 'k', Text: "k"})
+	m = rest(t, m)
 	if len(m.changed) != 0 {
 		t.Fatalf("changed = %v after the cursor reached it, want none", m.changed)
 	}

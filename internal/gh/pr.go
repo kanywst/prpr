@@ -31,6 +31,9 @@ const (
 	ReviewApproved Review = "APPROVED"
 	ReviewChanges  Review = "CHANGES_REQUESTED"
 	ReviewRequired Review = "REVIEW_REQUIRED"
+	// ReviewCommented only ever describes one person's review, never the
+	// aggregate decision.
+	ReviewCommented Review = "COMMENTED"
 )
 
 // Mergeable is whether a pull request merges cleanly into its base.
@@ -60,6 +63,8 @@ const (
 // the farewells treat both alike; the fields only a pull request has (draft,
 // diff, branches, checks, review) are simply left empty on an issue.
 type PR struct {
+	// ID is GitHub's node ID, for looking the same item up again.
+	ID     string
 	Number int
 	Title  string
 	Body   string
@@ -82,10 +87,53 @@ type PR struct {
 	Check        Check
 	Review       Review
 	Mergeable    Mergeable
-	Reviewers    []string
-	Assignees    []string
-	Labels       []string
+	// Checks counts the individual checks behind Check.
+	Checks Checks
+	// Threads is how many review threads are still unresolved, among the
+	// first threadPage of them.
+	Threads int
+	// Queued and AutoMerge say the pull request lands by itself: it is in a
+	// merge queue, or merges once its requirements are met.
+	Queued    bool
+	AutoMerge bool
+	// QueuePosition is its place in the merge queue, from 1, and QueueFailed
+	// is set when the queue found that it cannot merge.
+	QueuePosition int
+	QueueFailed   bool
+	// Blocked is set when GitHub says something the row does not show, such
+	// as a branch protection rule, still holds the merge back. It is only
+	// looked up for pull requests that otherwise look ready.
+	Blocked bool
+	// TeamReview is set when one of the viewer's teams was asked for a
+	// review. It is only known when team requests are searched for.
+	TeamReview bool
+	// CanMerge is whether the viewer may push to the repository, and so may
+	// merge what is ready there.
+	CanMerge bool
+	// FromFork is set when the head branch lives in another repository, where
+	// a matching branch name says nothing about a stack.
+	FromFork bool
+	// MyReview is the verdict of the viewer's own latest review, and
+	// MyReviewStale is set when commits were pushed after it.
+	MyReview      Review
+	MyReviewStale bool
+	Reviewers     []string
+	Assignees     []string
+	Labels        []string
 }
+
+// Checks is how many of a pull request's checks ended which way.
+type Checks struct {
+	Passed  int
+	Failed  int
+	Running int
+}
+
+// Total is every check that counts: skipped and neutral ones do not.
+func (c Checks) Total() int { return c.Passed + c.Failed + c.Running }
+
+// Changed is how many lines the pull request touches.
+func (p PR) Changed() int { return p.Additions + p.Deletions }
 
 // Conflicts reports whether the pull request no longer merges cleanly into
 // its base.
@@ -113,6 +161,12 @@ func (p PR) AuthoredBy(login string) bool {
 	return login != "" && strings.EqualFold(p.Author, login)
 }
 
+// Mine reports whether the pull request is login's to see through: they opened
+// it, or an agent opened it and they are the person assigned to it.
+func (p PR) Mine(login string) bool {
+	return p.AuthoredBy(login) || p.IsBot && !p.IsIssue && containsLogin(p.Assignees, login)
+}
+
 // AwaitsReviewFrom reports whether login has been asked to review.
 func (p PR) AwaitsReviewFrom(login string) bool {
 	return !p.IsIssue && containsLogin(p.Reviewers, login)
@@ -123,10 +177,10 @@ func (p PR) AssignedTo(login string) bool {
 	return p.IsIssue && containsLogin(p.Assignees, login)
 }
 
-// WaitsOn reports whether the next move is login's: a review asked of them on
-// a pull request, or an issue assigned to them.
+// WaitsOn reports whether the next move is login's: a review asked of them, or
+// of their team, on a pull request, or an issue assigned to them.
 func (p PR) WaitsOn(login string) bool {
-	return p.AwaitsReviewFrom(login) || p.AssignedTo(login)
+	return p.AwaitsReviewFrom(login) || p.TeamReview || p.AssignedTo(login)
 }
 
 func containsLogin(logins []string, login string) bool {

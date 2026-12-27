@@ -2,9 +2,8 @@ package ui
 
 import "charm.land/bubbles/v2/key"
 
-// KeyMap is every binding prpr responds to in list mode. It satisfies
-// help.KeyMap, so the footer help is generated from the same source of truth
-// that Update dispatches on.
+// KeyMap is every binding prpr responds to in list mode. The footer and the
+// help box are built from it, so they cannot drift from what Update does.
 type KeyMap struct {
 	Up          key.Binding
 	Down        key.Binding
@@ -20,6 +19,11 @@ type KeyMap struct {
 	DetailUp    key.Binding
 	DetailDown  key.Binding
 	Copy        key.Binding
+	CopyBranch  key.Binding
+	Hide        key.Binding
+	ShowHidden  key.Binding
+	Pin         key.Binding
+	Density     key.Binding
 	Refresh     key.Binding
 	Sort        key.Binding
 	Filter      key.Binding
@@ -47,6 +51,11 @@ func DefaultKeyMap(s Strings) KeyMap {
 		DetailUp:    key.NewBinding(key.WithKeys("ctrl+u"), key.WithHelp("ctrl+u", s.HelpDetailUp)),
 		DetailDown:  key.NewBinding(key.WithKeys("ctrl+d"), key.WithHelp("ctrl+d", s.HelpDetailDown)),
 		Copy:        key.NewBinding(key.WithKeys("y"), key.WithHelp("y", s.HelpCopy)),
+		CopyBranch:  key.NewBinding(key.WithKeys("b"), key.WithHelp("b", s.HelpCopyBranch)),
+		Hide:        key.NewBinding(key.WithKeys("x"), key.WithHelp("x", s.HelpHide)),
+		ShowHidden:  key.NewBinding(key.WithKeys("X"), key.WithHelp("X", s.HelpShowHidden)),
+		Pin:         key.NewBinding(key.WithKeys("p"), key.WithHelp("p", s.HelpPin)),
+		Density:     key.NewBinding(key.WithKeys("v"), key.WithHelp("v", s.HelpDensity)),
 		Refresh:     key.NewBinding(key.WithKeys("r"), key.WithHelp("r", s.HelpRefresh)),
 		Sort:        key.NewBinding(key.WithKeys("s"), key.WithHelp("s", s.HelpSort)),
 		Filter:      key.NewBinding(key.WithKeys("/"), key.WithHelp("/", s.HelpFilter)),
@@ -60,43 +69,35 @@ func DefaultKeyMap(s Strings) KeyMap {
 	}
 }
 
-// ShortHelp implements help.KeyMap.
-func (k KeyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Open, k.Refresh, k.NextTab, k.Filter, k.Detail, k.Help, k.Quit}
+// hints are the bindings the footer names, most useful first. The help and
+// quit keys are not among them: the footer always keeps room for those.
+func (k KeyMap) hints() []key.Binding {
+	return []key.Binding{k.Open, k.Detail, k.Filter, k.NextTab, k.Hide, k.Sort, k.Checks, k.Copy}
 }
 
-// FullHelp implements help.KeyMap.
-func (k KeyMap) FullHelp() [][]key.Binding {
+// groups is every binding, for the help box.
+func (k KeyMap) groups() [][]key.Binding {
 	return [][]key.Binding{
-		{k.Up, k.Down, k.Top, k.Bottom},
-		{k.PageUp, k.PageDown, k.PrevTab, k.NextTab},
-		{k.Open, k.Checks, k.Copy, k.Detail},
-		{k.DetailUp, k.DetailDown, k.Filter, k.ClearFilter},
-		{k.Refresh, k.Sort, k.Help, k.Suspend, k.Quit},
+		{k.Up, k.Down, k.Top, k.Bottom, k.PageUp, k.PageDown, k.NextTab, k.PrevTab},
+		{k.Open, k.Checks, k.Copy, k.CopyBranch, k.Pin, k.Hide, k.ShowHidden},
+		{k.Detail, k.DetailUp, k.DetailDown, k.Filter, k.ClearFilter, k.Sort, k.Density},
+		{k.Refresh, k.Help, k.Suspend, k.Quit},
 	}
 }
 
 // FilterKeyMap is the reduced set of bindings active while the filter input
 // has focus. Everything else is text, and belongs to the input.
 type FilterKeyMap struct {
-	Accept key.Binding
-	Cancel key.Binding
+	Accept   key.Binding
+	Cancel   key.Binding
+	Complete key.Binding
 }
 
 // DefaultFilterKeyMap returns the stock filter-mode bindings.
 func DefaultFilterKeyMap(s Strings) FilterKeyMap {
 	return FilterKeyMap{
-		Accept: key.NewBinding(key.WithKeys("enter"), key.WithHelp("⏎", s.HelpAccept)),
-		Cancel: key.NewBinding(key.WithKeys("esc", "ctrl+c"), key.WithHelp("esc", s.HelpCancel)),
+		Accept:   key.NewBinding(key.WithKeys("enter"), key.WithHelp("⏎", s.HelpAccept)),
+		Complete: key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", s.HelpComplete)),
+		Cancel:   key.NewBinding(key.WithKeys("esc", "ctrl+c"), key.WithHelp("esc", s.HelpCancel)),
 	}
-}
-
-// ShortHelp implements help.KeyMap.
-func (k FilterKeyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Accept, k.Cancel}
-}
-
-// FullHelp implements help.KeyMap.
-func (k FilterKeyMap) FullHelp() [][]key.Binding {
-	return [][]key.Binding{k.ShortHelp()}
 }
