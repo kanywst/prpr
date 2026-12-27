@@ -5,6 +5,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -60,6 +61,14 @@ type settleMsg struct{ key string }
 // settleCmd reports back once the cursor has had time to rest on key.
 func settleCmd(key string) tea.Cmd {
 	return tea.Tick(settleDelay, func(time.Time) tea.Msg { return settleMsg{key} })
+}
+
+// shownMsg says the detail pane has shown a pull request for a moment. Unlike
+// settleMsg it does not mean that the user put the cursor there.
+type shownMsg struct{ key string }
+
+func shownCmd(key string) tea.Cmd {
+	return tea.Tick(settleDelay, func(time.Time) tea.Msg { return shownMsg{key} })
 }
 
 // extraMsg carries what was fetched for the detail pane.
@@ -252,6 +261,14 @@ func (m Model) copyTextCmd(text, copied string) tea.Cmd {
 	}
 }
 
+// saveOrder keeps saves, which run side by side, from putting an older state
+// over a newer one. issued is only touched from Update.
+type saveOrder struct {
+	issued  int
+	mu      sync.Mutex
+	written int
+}
+
 // saveStateCmd stores the hidden and finished pull requests for the next run.
 // Unlike the cache, losing them loses something, so a failure is reported.
 func (m Model) saveStateCmd() tea.Cmd {
@@ -261,7 +278,16 @@ func (m Model) saveStateCmd() tea.Cmd {
 	save, failed := m.saveState, m.s.StateNotSaved
 	// All are replaced, never changed in place, so sharing them is safe.
 	st := state.State{Hidden: m.hidden, Pinned: m.pinned, Done: m.done}
+	order := m.saves
+	order.issued++
+	n := order.issued
 	return func() tea.Msg {
+		order.mu.Lock()
+		defer order.mu.Unlock()
+		if n < order.written {
+			return nil
+		}
+		order.written = n
 		if err := save(st); err != nil {
 			return noticeMsg{failed}
 		}

@@ -183,6 +183,7 @@ type Model struct {
 	// done are the pull requests that recently left the list, newest first.
 	done      []state.Done
 	saveState func(state.State) error
+	saves     *saveOrder
 	// extras holds what was fetched for the detail pane, and extraKey the
 	// pull request being fetched for right now.
 	extras   map[string]extra
@@ -284,6 +285,7 @@ func New(cfg Config) Model {
 		pinned:         cfg.State.Pinned,
 		done:           cfg.State.Done,
 		saveState:      cfg.SaveState,
+		saves:          &saveOrder{},
 		cozy:           cfg.Cozy,
 		textIcons:      cfg.TextIcons,
 		motion:         !cfg.Still,
@@ -564,8 +566,9 @@ func (m *Model) refreshDetail() {
 }
 
 // markSeen clears the arrival and change marks on the pull request under the
-// cursor. It is called only when the user rests the cursor on it or acts on it, so a refresh that happens to land the cursor on a newcomer does
-// not swallow it.
+// cursor. It is called only when the user rests the cursor on it or acts on
+// it, so a refresh that happens to land the cursor on a newcomer does not
+// swallow it.
 func (m *Model) markSeen() {
 	pr, ok := m.selected()
 	if !ok {

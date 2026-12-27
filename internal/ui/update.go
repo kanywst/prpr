@@ -27,8 +27,18 @@ func (m Model) Init() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Update handles a single message.
+// Update handles a single message, and sees to it that whatever the detail pane
+// ends up showing gets loaded, however it came to be selected.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	was := m.detailKey
+	next, cmd := m.handle(msg)
+	if m, ok := next.(Model); ok && m.detailOpen && m.detailKey != "" && m.detailKey != was {
+		cmd = tea.Batch(cmd, shownCmd(m.detailKey))
+	}
+	return next, cmd
+}
+
+func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -104,6 +114,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.markSeen()
+		return m.loadDetail()
+
+	case shownMsg:
+		if pr, ok := m.selected(); !ok || pr.Key() != msg.key {
+			return m, nil
+		}
 		return m.loadDetail()
 
 	case extraMsg:
@@ -221,6 +237,7 @@ func (m Model) handlePRs(msg prsMsg) (tea.Model, tea.Cmd) {
 		gh.SortPRs(prs)
 	}
 	prs = m.keepMergeable(prs)
+	m.keepBlocked(prs)
 	yours := m.yours()
 	first := !m.ready
 	m.arrived = m.arrivals(prs)
@@ -249,11 +266,19 @@ func (m Model) handlePRs(msg prsMsg) (tea.Model, tea.Cmd) {
 func (m Model) yours() map[string]bool {
 	out := make(map[string]bool)
 	for _, pr := range m.prs {
-		if m.facts(pr).next.Yours() {
+		if m.surelyYours(pr) {
 			out[pr.Key()] = true
 		}
 	}
 	return out
+}
+
+// surelyYours reports whether pr is the viewer's move and that is settled. One
+// that only looks ready, because GitHub has not said whether a rule blocks it,
+// is not worth an interruption until it has.
+func (m Model) surelyYours(pr gh.PR) bool {
+	next := m.facts(pr).next
+	return next.Yours() && (next != gh.NextMerge || pr.Settled)
 }
 
 // notifyCmd tells the desktop about pull requests that have become the
@@ -265,7 +290,7 @@ func (m Model) notifyCmd(before map[string]bool) tea.Cmd {
 	}
 	var fresh []gh.PR
 	for _, pr := range m.prs {
-		if before[pr.Key()] || m.isHidden(pr) || m.viewer().bot(pr) && !pr.WaitsOn(m.me) || !m.facts(pr).next.Yours() {
+		if before[pr.Key()] || m.isHidden(pr) || m.viewer().bot(pr) && !pr.WaitsOn(m.me) || !m.surelyYours(pr) {
 			continue
 		}
 		fresh = append(fresh, pr)
@@ -304,6 +329,11 @@ func (m Model) handleExtra(msg extraMsg) (tea.Model, tea.Cmd) {
 	m.extras = extras
 	if pr, ok := m.selected(); ok && pr.Key() == msg.key {
 		m.refreshDetail()
+		// A refresh may have changed the pull request while this was on its
+		// way, in which case it has to be asked for again.
+		if _, fits := m.extraFor(pr); !fits {
+			return m.loadDetail()
+		}
 	}
 	return m, nil
 }
@@ -402,6 +432,22 @@ func (m Model) keepMergeable(prs []gh.PR) []gh.PR {
 		}
 	}
 	return prs
+}
+
+// keepBlocked fills in, in place, the last known answer to whether a rule
+// blocks the merge wherever this refresh did not get one.
+func (m Model) keepBlocked(prs []gh.PR) {
+	was := make(map[string]bool, len(m.prs))
+	for _, pr := range m.prs {
+		if pr.Settled {
+			was[pr.Key()] = pr.Blocked
+		}
+	}
+	for i, pr := range prs {
+		if blocked, ok := was[pr.Key()]; ok && !pr.Settled {
+			prs[i].Blocked, prs[i].Settled = blocked, true
+		}
+	}
 }
 
 // handleGone turns a vanished pull request into a goodbye banner.
@@ -589,8 +635,10 @@ func (m Model) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	case key.Matches(msg, m.keys.Detail):
 		m.detailOpen = !m.detailOpen
-		m.applySize()
+		// In this order: applySize keeps the scroll position, which belongs
+		// to whatever was read last.
 		m.syncDetail()
+		m.applySize()
 		return m.loadDetail()
 
 	case key.Matches(msg, m.keys.DetailUp):
