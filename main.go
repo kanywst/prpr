@@ -52,7 +52,7 @@ func run(args []string) error {
 	fs := flag.NewFlagSet("prpr", flag.ContinueOnError)
 	fs.Usage = func() {
 		fmt.Fprint(fs.Output(),
-			"prpr — a TUI for the open GitHub pull requests you can see\n\nusage: prpr [options]\n\n")
+			"prpr — a TUI for the open GitHub pull requests you can see\n\nusage: prpr [options]\n       prpr [--config file] owners [list | add | remove | set | reset]\n\n")
 		fs.PrintDefaults()
 		fmt.Fprint(fs.Output(), "\nevery option but --config, --demo and --version can also be set in the config file;\nflags win over the file.\n")
 	}
@@ -75,6 +75,22 @@ func run(args []string) error {
 	if *showVersion {
 		fmt.Println("prpr", buildVersion())
 		return nil
+	}
+
+	if fs.NArg() > 0 {
+		if fs.Arg(0) != "owners" {
+			return fmt.Errorf("unknown command %q (see prpr --help)", fs.Arg(0))
+		}
+		var stray error
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name != "config" {
+				stray = fmt.Errorf("--%s has no effect on prpr owners; only --config does", f.Name)
+			}
+		})
+		if stray != nil {
+			return stray
+		}
+		return runOwners(os.Stdout, *configPath, fs.Args()[1:])
 	}
 
 	cfg, err := loadConfig(*configPath)

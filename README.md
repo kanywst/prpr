@@ -98,6 +98,20 @@ prpr --interval 30s
 prpr --lang ja
 ```
 
+### Choosing the owners
+
+`prpr owners` edits the owners in the [config file](#config-file), creating it if needed and leaving the rest of the file as it is. The change applies the next time prpr starts.
+
+```bash
+prpr owners                          # show what is watched
+prpr owners set kanywst 0-draft      # watch exactly these
+prpr owners add dyokto               # add one
+prpr owners remove 0-draft           # drop one
+prpr owners reset                    # go back to discovering them
+```
+
+While the owners are discovered rather than set, `remove` hides an org through `exclude_owners` and `add` brings it back. The owners only decide whose repositories are listed: your own pull requests and review requests elsewhere still show up unless `authored` and `review_requests` are off.
+
 ### Config file
 
 prpr reads `$XDG_CONFIG_HOME/prpr/config.yaml`, or `~/.config/prpr/config.yaml` when `XDG_CONFIG_HOME` is unset, on every platform. The file is optional, every key in it is optional, and a flag given on the command line wins over it. An unknown key is an error, so a typo does not silently do nothing.

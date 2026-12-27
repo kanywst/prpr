@@ -102,6 +102,20 @@ prpr --interval 30s
 prpr --lang ja
 ```
 
+### 表示する owner を選ぶ
+
+`prpr owners` で[設定ファイル](#設定ファイル)の owner を編集できる。ファイルがなければ作り、owner 以外の行には触らない。反映は次に prpr を起動したとき。
+
+```bash
+prpr owners                          # 今の監視対象を表示
+prpr owners set kanywst 0-draft      # これだけを見る
+prpr owners add dyokto               # 追加
+prpr owners remove 0-draft           # 削除
+prpr owners reset                    # 自動検出に戻す
+```
+
+自動検出のままのときは、`remove` は `exclude_owners` に入れて隠し、`add` はそれを戻す。owner で決まるのは「どのリポジトリを一覧するか」だけなので、owner の外にある自分の PR や自分宛てのレビュー依頼は、`authored` / `review_requests` を off にしない限り出る。
+
 ### 設定ファイル
 
 `$XDG_CONFIG_HOME/prpr/config.yaml` を読む。`XDG_CONFIG_HOME` が未設定なら `~/.config/prpr/config.yaml` (macOS でも同じ)。ファイル自体もキーもすべて任意で、コマンドラインで指定したフラグのほうが優先される。知らないキーはエラーにするので、typo が黙って無視されることはない。
