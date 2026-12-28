@@ -204,7 +204,7 @@ func (m Model) rowView(pr gh.PR, selected bool, width int, cozy bool) []string {
 	f := m.facts(pr)
 	k := m.lookOf(pr, f, selected)
 	if cozy {
-		return []string{m.cozyTitle(pr, k, width), m.cozyMeta(pr, f, k, width)}
+		return []string{m.cozyMeta(pr, f, k, width), m.cozyTitle(pr, k, width)}
 	}
 	return []string{m.compactRow(pr, f, k, width)}
 }
@@ -243,22 +243,10 @@ func (m Model) compactRow(pr gh.PR, f facts, k look, width int) string {
 	return l.b.String()
 }
 
-// cozyTitle is the first line of the cozy density. The title gets all of it but
-// the age: it is what people recognize a pull request by.
-func (m Model) cozyTitle(pr gh.PR, k look, width int) string {
-	l := line{bg: k.bg}
-	l.cell(k.bar, k.pointer, pointerWidth)
-	m.addIcon(&l, m.mark(pr))
-	m.addIcon(&l, stateIcons(pr)[0])
-	l.cell(k.title, pr.Title, width-pointerWidth-2*m.icons.width()-ageWidth-1)
-	l.right(k.age, k.ageText, ageWidth)
-	l.add(k.quiet, " ")
-	return l.b.String()
-}
-
-// cozyMeta is the second line: where it is and who opened it, then whatever is
-// special about it, in words, and against the right edge the next move, unless
-// the heading above has already said it.
+// cozyMeta is the first line: the repository, which is what tells apart rows
+// that are titled alike, who opened it, then whatever is special about it, in
+// words. Against the right edge are the next move, unless the heading above has
+// already said it, and the age.
 func (m Model) cozyMeta(pr gh.PR, f facts, k look, width int) string {
 	t := m.theme
 	fg := func(col color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(col) }
@@ -271,14 +259,23 @@ func (m Model) cozyMeta(pr gh.PR, f facts, k look, width int) string {
 		}
 	}
 	indent := 2 * m.icons.width()
-	room := width - pointerWidth - indent - ansi.StringWidth(next) - 2
+	room := width - pointerWidth - indent - ansi.StringWidth(next) - ageWidth - 2
 
 	// Color is kept for what stands in the way; the rest is there to be found,
 	// not to be looked at.
 	where := line{bg: k.bg}
-	where.add(fg(t.Sky), pr.Repo)
+	number := fmt.Sprintf("#%d", pr.Number)
+	name := fg(t.Sky).Bold(true)
+	if m.isHidden(pr) {
+		name = k.quiet
+	}
+	// The owner recedes, and goes first when there is no room for it.
+	if ansi.StringWidth(pr.Repo+" "+number) <= room {
+		where.add(k.quiet, strings.TrimSuffix(pr.Repo, pr.Name()))
+	}
+	where.add(name, pr.Name())
 	where.add(k.quiet, " ")
-	where.add(k.quiet.Hyperlink(pr.URL), fmt.Sprintf("#%d", pr.Number))
+	where.add(k.quiet.Hyperlink(pr.URL), number)
 	left := truncate(where.b.String(), room)
 	// What does not fit whole is left out, not cut.
 	add := func(style lipgloss.Style, text string) {
@@ -320,11 +317,24 @@ func (m Model) cozyMeta(pr gh.PR, f facts, k look, width int) string {
 
 	l := line{bg: k.bg}
 	l.cell(k.bar, k.pointer, pointerWidth)
-	l.add(k.quiet, strings.Repeat(" ", indent))
+	m.addIcon(&l, m.mark(pr))
+	m.addIcon(&l, stateIcons(pr)[0])
 	l.b.WriteString(left)
 	l.add(k.quiet, strings.Repeat(" ", max(room-ansi.StringWidth(left), 0)+1))
 	l.add(k.next, next)
+	l.right(k.age, k.ageText, ageWidth)
 	l.add(k.quiet, " ")
+	return l.b.String()
+}
+
+// cozyTitle is the second line of the cozy density, which the title has to
+// itself.
+func (m Model) cozyTitle(pr gh.PR, k look, width int) string {
+	indent := 2 * m.icons.width()
+	l := line{bg: k.bg}
+	l.cell(k.bar, k.pointer, pointerWidth)
+	l.add(k.quiet, strings.Repeat(" ", indent))
+	l.cell(k.title, pr.Title, width-pointerWidth-indent)
 	return l.b.String()
 }
 

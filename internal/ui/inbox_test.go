@@ -74,7 +74,7 @@ func TestSectionKeysAndClicks(t *testing.T) {
 
 	// Both lines of a row are the row.
 	y := lineOf(t, m, "change 2")
-	for _, dy := range []int{0, 1} {
+	for _, dy := range []int{-1, 0} {
 		m.cursor = 0
 		m, _ = step(t, m, tea.MouseClickMsg{Button: tea.MouseLeft, X: 10, Y: y + dy})
 		at(2)
@@ -91,6 +91,32 @@ func TestSectionKeysAndClicks(t *testing.T) {
 	x := strings.Index(ansi.Strip(m.headerView(m.metrics())), "1 to merge") + margin
 	m, _ = step(t, m, tea.MouseClickMsg{Button: tea.MouseLeft, X: x, Y: 0})
 	at(3)
+}
+
+func TestCozyRowLeadsWithTheRepository(t *testing.T) {
+	m := inbox(t, 100, 40)
+	pr := m.visible[0]
+	pr.Repo, pr.Title = "0-draft/engineering-comics", "chore(deps): bump x"
+	number := fmt.Sprintf("#%d", pr.Number)
+	for w, want := range map[int]string{
+		100: "0-draft/engineering-comics " + number,
+		36:  "engineering-comics " + number,
+	} {
+		lines := m.rowView(pr, false, w, true)
+		first, second := ansi.Strip(lines[0]), ansi.Strip(lines[1])
+		if !strings.Contains(first, want) || w == 36 && strings.Contains(first, "0-draft") {
+			t.Errorf("at %d cells the first line is %q, want %q in it", w, first, want)
+		}
+		if strings.TrimSpace(second) != pr.Title {
+			t.Errorf("at %d cells the second line is %q, want the title alone", w, second)
+		}
+		// The title sits right under the repository.
+		before, _, _ := strings.Cut(first, want)
+		indent, _, _ := strings.Cut(second, pr.Title)
+		if ansi.StringWidth(before) != ansi.StringWidth(indent) {
+			t.Errorf("the title is not aligned with the repository:\n%s\n%s", first, second)
+		}
+	}
 }
 
 func TestFoldingASection(t *testing.T) {
