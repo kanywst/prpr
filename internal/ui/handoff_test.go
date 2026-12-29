@@ -172,3 +172,13 @@ func TestAnAgentReturningMidRefreshAsksForAnother(t *testing.T) {
 		t.Error("the list keeps refreshing")
 	}
 }
+
+func TestAFailedRefreshDropsTheExtraOne(t *testing.T) {
+	m, _ := onBots(t, nil)
+	m.loading = true
+	m, _ = step(t, m, agentMsg{})
+	m, _ = step(t, m, errMsg{errors.New("offline")})
+	if m, _ = step(t, m, prsMsg{res: gh.Result{PRs: botPRs(m.now)}, at: m.now}); m.loading {
+		t.Error("the retry was followed by another refresh")
+	}
+}

@@ -121,6 +121,8 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Space the retry out by a full interval instead of hammering a
 		// failing endpoint every tick.
 		m.lastFetch = time.Now()
+		// The retry comes after the agent, so it is all that was asked for.
+		m.refetch = false
 		return m, nil
 
 	case settleMsg:
