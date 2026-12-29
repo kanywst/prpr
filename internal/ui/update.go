@@ -290,7 +290,14 @@ func (m Model) handlePRs(msg prsMsg) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, m.notifyCmd(yours))
 	}
 	m, load := m.loadDetail()
-	return m, tea.Batch(append(cmds, load)...)
+	cmds = append(cmds, load)
+	if m.refetch {
+		m.refetch = false
+		var again tea.Cmd
+		m, again = m.startRefresh(m.refreshCmd())
+		cmds = append(cmds, again)
+	}
+	return m, tea.Batch(cmds...)
 }
 
 // yours is the keys of everything that is the viewer's move right now.

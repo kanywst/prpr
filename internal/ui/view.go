@@ -446,6 +446,7 @@ func (m Model) tabMarks(width int) string {
 	if q := m.filter.Value(); q != "" && m.mode != modeFilter {
 		marks = append(marks, m.theme.FilterIcon.Render("/ "+truncate(q, 20)))
 	}
+	// Ahead of the marks that may be cut off: it says what the agent will get.
 	if n := len(m.picked()); n > 0 {
 		marks = append(marks, m.icon(selectedIcon)+" "+m.theme.Quiet.Render(fmt.Sprintf(m.s.SelectedCount, n)))
 	}

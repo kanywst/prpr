@@ -150,3 +150,25 @@ func TestAnAgentThatDoesNotStartKeepsTheSelection(t *testing.T) {
 		t.Errorf("after an exit code: flash = %q, picked = %v", m.flash, numbers(m.picked()))
 	}
 }
+
+func TestTheDoneTabHandsNothingOver(t *testing.T) {
+	m, _ := onBots(t, nil)
+	m, _ = press(t, m, "m")
+	m.switchTab(tabDone)
+	if got := m.handoffTargets(); len(got) != 0 {
+		t.Errorf("targets = %v on the done tab, which shows no selection", numbers(got))
+	}
+}
+
+func TestAnAgentReturningMidRefreshAsksForAnother(t *testing.T) {
+	m, _ := onBots(t, nil)
+	m.loading = true
+	m, _ = step(t, m, agentMsg{})
+	stale := prsMsg{res: gh.Result{PRs: botPRs(m.now)}, at: m.now}
+	if m, _ = step(t, m, stale); !m.loading {
+		t.Fatal("the refresh from before the agent was taken as the latest")
+	}
+	if m, _ = step(t, m, stale); m.loading {
+		t.Error("the list keeps refreshing")
+	}
+}

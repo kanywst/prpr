@@ -42,13 +42,14 @@ func (m Model) picked() []gh.PR {
 }
 
 // handoffTargets is what goes to the agent: the selected pull requests, or
-// without any, every dependency update on the list as it is shown.
+// without any, every dependency update on the list as it is shown. The done tab
+// has nothing left to hand over, and does not show what is selected elsewhere.
 func (m Model) handoffTargets() []gh.PR {
-	if picked := m.picked(); len(picked) > 0 {
-		return picked
-	}
 	if m.tab == tabDone {
 		return nil
+	}
+	if picked := m.picked(); len(picked) > 0 {
+		return picked
 	}
 	var out []gh.PR
 	for _, pr := range m.visible {
@@ -112,6 +113,8 @@ func (m Model) handleAgent(msg agentMsg) (tea.Model, tea.Cmd) {
 	}
 	m.selection = nil
 	if m.loading {
+		// That refresh may have asked before the agent merged anything.
+		m.refetch = true
 		return m, nil
 	}
 	return m.startRefresh(m.refreshCmd())

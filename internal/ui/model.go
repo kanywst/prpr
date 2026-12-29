@@ -197,6 +197,8 @@ type Model struct {
 	// than mutated as well.
 	selection map[string]bool
 	agent     []string
+	// refetch asks for another refresh once the one in flight lands.
+	refetch bool
 	// done are the pull requests that recently left the list, newest first.
 	done      []state.Done
 	saveState func(state.State) error
