@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" alt="prpr logo: a bored black frog with its red tongue around a rolled-up sheet of paper" width="160">
+
 # prpr
 
 [![CI](https://github.com/kanywst/prpr/actions/workflows/ci.yml/badge.svg)](https://github.com/kanywst/prpr/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/kanywst/prpr?sort=semver)](https://github.com/kanywst/prpr/releases/latest) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
