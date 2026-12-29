@@ -104,10 +104,12 @@ func (l *line) right(style lipgloss.Style, text string, width int) {
 	l.add(style, strings.Repeat(" ", width-ansi.StringWidth(text))+text)
 }
 
-// mark is what the row carries in front of its state: that it is hidden, new,
-// changed or pinned.
+// mark is what the row carries in front of its state: that it is selected,
+// hidden, new, changed or pinned.
 func (m Model) mark(pr gh.PR) string {
 	switch {
+	case m.selection[pr.Key()] && m.tab != tabDone:
+		return selectedIcon
 	case m.isHidden(pr):
 		return hiddenIcon
 	case m.arrived[pr.Key()]:
@@ -133,7 +135,7 @@ func (t Theme) iconColor(icon string) color.Color {
 		return t.Peach
 	case arrivedIcon, issueIcon:
 		return t.Sky
-	case pinnedIcon:
+	case pinnedIcon, selectedIcon:
 		return t.Pink
 	default:
 		return t.Dim

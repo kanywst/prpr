@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"runtime/debug"
 	"strings"
 
@@ -152,6 +153,10 @@ func run(args []string) error {
 		Still:          !cfg.Motion,
 		Notify:         cfg.Notify,
 	}
+	// The demo's pull requests are made up, so it only ever copies the prompt.
+	if !*demoMode {
+		uiCfg.Agent = agentCommand(cfg.Agent, exec.LookPath)
+	}
 	// The demo never touches the cache: its fixtures would overwrite the real
 	// list, and a recording must not start from whatever was cached.
 	if cfg.Cache && !*demoMode {
@@ -166,6 +171,20 @@ func run(args []string) error {
 
 	if _, err := tea.NewProgram(model).Run(); err != nil {
 		return fmt.Errorf("the TUI stopped: %w", err)
+	}
+	return nil
+}
+
+// agentCommand is the coding agent to hand pull requests to: the configured
+// one, or else the first known one that is installed. It is nil without any.
+func agentCommand(configured string, lookPath func(string) (string, error)) []string {
+	if words := strings.Fields(configured); len(words) > 0 {
+		return words
+	}
+	for _, name := range []string{"claude", "codex"} {
+		if _, err := lookPath(name); err == nil {
+			return []string{name}
+		}
 	}
 	return nil
 }

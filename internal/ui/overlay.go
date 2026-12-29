@@ -98,7 +98,7 @@ func (m Model) helpLines(width int) []string {
 		glyph("🟢", m.s.CheckPass), glyph("🟡", m.s.CheckRun), glyph("🔴", m.s.CheckFail), glyph("⚪", m.s.CheckNone),
 		glyph("✅", m.s.ReviewApproved), glyph("🔁", m.s.ReviewChanges), glyph("👀", m.s.ReviewRequired),
 		glyph(draftIcon, m.s.CheckDraft), glyph(issueIcon, m.s.IssueWord), glyph(conflictIcon, m.s.Conflicting),
-		glyph(arrivedIcon, m.s.LegendNew), glyph(changedIcon, m.s.LegendChanged), glyph(pinnedIcon, m.s.LegendPinned), glyph(hiddenIcon, m.s.LegendHidden),
+		glyph(arrivedIcon, m.s.LegendNew), glyph(changedIcon, m.s.LegendChanged), glyph(pinnedIcon, m.s.LegendPinned), glyph(hiddenIcon, m.s.LegendHidden), glyph(selectedIcon, m.s.LegendSelected),
 		"", heading(m.s.LegendFilters),
 	}
 	words := make([]string, len(stateFilters))

@@ -58,6 +58,9 @@ const hiddenIcon = "🙈"
 // pinnedIcon marks a pull request the user keeps on top.
 const pinnedIcon = "📌"
 
+// selectedIcon marks a pull request picked for the coding agent.
+const selectedIcon = "🎯"
+
 // conflictIcon marks a pull request that no longer merges cleanly into its
 // base, which the check and review glyphs alone would not tell you.
 const conflictIcon = "💥"
@@ -138,14 +141,14 @@ var glyphIcons = map[string]string{
 	"🟢": "●", "🟡": "◐", "🔴": "✕", "⚪": "○",
 	"✅": "✓", "🔁": "±", "👀": "◇", draftIcon: "✎",
 	conflictIcon: "≠", issueIcon: "◈",
-	arrivedIcon: "✦", changedIcon: "•", hiddenIcon: "⊘", pinnedIcon: "▴",
+	arrivedIcon: "✦", changedIcon: "•", hiddenIcon: "⊘", pinnedIcon: "▴", selectedIcon: "■",
 }
 
 var textIcons = map[string]string{
 	"🟢": "v", "🟡": "~", "🔴": "x", "⚪": "-",
 	"✅": "ok", "🔁": "ch", "👀": "rv", draftIcon: "dr",
 	conflictIcon: "!", issueIcon: "i",
-	arrivedIcon: "+", changedIcon: "*", hiddenIcon: "h", pinnedIcon: "^",
+	arrivedIcon: "+", changedIcon: "*", hiddenIcon: "h", pinnedIcon: "^", selectedIcon: "#",
 }
 
 // mergeIcon is the conflict glyph, or "" for a pull request that merges

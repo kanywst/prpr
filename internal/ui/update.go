@@ -121,6 +121,8 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Space the retry out by a full interval instead of hammering a
 		// failing endpoint every tick.
 		m.lastFetch = time.Now()
+		// The retry comes after the agent, so it is all that was asked for.
+		m.refetch = false
 		return m, nil
 
 	case settleMsg:
@@ -138,6 +140,9 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case extraMsg:
 		return m.handleExtra(msg)
+
+	case agentMsg:
+		return m.handleAgent(msg)
 
 	case noticeMsg:
 		m.setFlash(msg.text)
@@ -287,7 +292,14 @@ func (m Model) handlePRs(msg prsMsg) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, m.notifyCmd(yours))
 	}
 	m, load := m.loadDetail()
-	return m, tea.Batch(append(cmds, load)...)
+	cmds = append(cmds, load)
+	if m.refetch {
+		m.refetch = false
+		var again tea.Cmd
+		m, again = m.startRefresh(m.refreshCmd())
+		cmds = append(cmds, again)
+	}
+	return m, tea.Batch(cmds...)
 }
 
 // yours is the keys of everything that is the viewer's move right now.
@@ -675,6 +687,15 @@ func (m Model) handleListKey(msg fmt.Stringer) (tea.Model, tea.Cmd) {
 			return m, m.saveStateCmd()
 		}
 
+	case key.Matches(msg, m.keys.Select):
+		return m.toggleSelected()
+
+	case key.Matches(msg, m.keys.HandOff):
+		return m.handOff(false)
+
+	case key.Matches(msg, m.keys.CopyPrompt):
+		return m.handOff(true)
+
 	case key.Matches(msg, m.keys.ShowHidden):
 		m.showHidden = !m.showHidden
 		m.recompute()
@@ -720,6 +741,8 @@ func (m Model) handleListKey(msg fmt.Stringer) (tea.Model, tea.Cmd) {
 			m.filter.SetValue("")
 			m.recompute()
 			m.applySize()
+		case len(m.picked()) > 0:
+			m.selection = nil
 		case m.detailOpen:
 			m.detailOpen, m.autoDetail = false, false
 			m.applySize()

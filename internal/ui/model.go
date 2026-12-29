@@ -90,6 +90,10 @@ type Config struct {
 	// Notify sends a desktop notification when a pull request becomes the
 	// viewer's to act on, and keeps polling, slowly, without focus.
 	Notify bool
+	// Agent is the command of the coding agent that pull requests are handed
+	// to, which gets the prompt as its last argument. Empty copies the prompt
+	// to the clipboard instead.
+	Agent []string
 }
 
 // Tunables that are deliberately not exposed as flags: they are timings the
@@ -189,6 +193,12 @@ type Model struct {
 	// pinned holds the pull requests the user keeps on top, replaced rather
 	// than mutated as well.
 	pinned map[string]bool
+	// selection holds the pull requests picked for the agent, replaced rather
+	// than mutated as well.
+	selection map[string]bool
+	agent     []string
+	// refetch asks for another refresh once the one in flight lands.
+	refetch bool
 	// done are the pull requests that recently left the list, newest first.
 	done      []state.Done
 	saveState func(state.State) error
@@ -317,6 +327,7 @@ func New(cfg Config) Model {
 		autoDetail:     cfg.Preview,
 		motion:         !cfg.Still,
 		notify:         cfg.Notify,
+		agent:          cfg.Agent,
 	}
 	if cfg.Sort != "" {
 		m.order = ParseSort(cfg.Sort)
