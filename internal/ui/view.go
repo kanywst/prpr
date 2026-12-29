@@ -440,11 +440,14 @@ func spansWidth(spans []tabSpan) int {
 }
 
 // tabMarks is the right end of the tab row: the order, the active filter, and
-// how many pull requests are hidden.
+// how many pull requests are selected and hidden.
 func (m Model) tabMarks(width int) string {
 	var marks []string
 	if q := m.filter.Value(); q != "" && m.mode != modeFilter {
 		marks = append(marks, m.theme.FilterIcon.Render("/ "+truncate(q, 20)))
+	}
+	if n := len(m.picked()); n > 0 {
+		marks = append(marks, m.icon(selectedIcon)+" "+m.theme.Quiet.Render(fmt.Sprintf(m.s.SelectedCount, n)))
 	}
 	if n := m.hiddenCount(); n > 0 {
 		marks = append(marks, m.icon(hiddenIcon)+" "+m.theme.Quiet.Render(fmt.Sprintf(m.s.HiddenCount, n)))
@@ -658,7 +661,11 @@ func (m Model) footerView() string {
 		next = m.facts(pr).next
 	}
 	var parts []string
-	for _, b := range m.keys.hints(next) {
+	hints := m.keys.hints(next)
+	if m.tab == tabBots || len(m.picked()) > 0 {
+		hints = append([]key.Binding{m.keys.HandOff, m.keys.Select}, hints...)
+	}
+	for _, b := range hints {
 		more := append(slices.Clone(parts), m.hint(b))
 		if ansi.StringWidth(strings.Join(append(slices.Clone(more), tail...), "  ")) > room {
 			break

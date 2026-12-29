@@ -139,6 +139,9 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case extraMsg:
 		return m.handleExtra(msg)
 
+	case agentMsg:
+		return m.handleAgent(msg)
+
 	case noticeMsg:
 		m.setFlash(msg.text)
 		return m, nil
@@ -675,6 +678,15 @@ func (m Model) handleListKey(msg fmt.Stringer) (tea.Model, tea.Cmd) {
 			return m, m.saveStateCmd()
 		}
 
+	case key.Matches(msg, m.keys.Select):
+		return m.toggleSelected()
+
+	case key.Matches(msg, m.keys.HandOff):
+		return m.handOff(false)
+
+	case key.Matches(msg, m.keys.CopyPrompt):
+		return m.handOff(true)
+
 	case key.Matches(msg, m.keys.ShowHidden):
 		m.showHidden = !m.showHidden
 		m.recompute()
@@ -720,6 +732,8 @@ func (m Model) handleListKey(msg fmt.Stringer) (tea.Model, tea.Cmd) {
 			m.filter.SetValue("")
 			m.recompute()
 			m.applySize()
+		case len(m.picked()) > 0:
+			m.selection = nil
 		case m.detailOpen:
 			m.detailOpen, m.autoDetail = false, false
 			m.applySize()

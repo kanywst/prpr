@@ -194,6 +194,15 @@ type Strings struct {
 	HelpGoToTab        string
 	NextBlocked        string
 	HelpPin            string
+	HelpSelect         string
+	HelpHandOff        string
+	HelpCopyPrompt     string
+	IssueNoSelect      string
+	NothingToHandOff   string
+	CopiedPrompt       string
+	AgentFailed        string
+	SelectedCount      string
+	LegendSelected     string
 	Pinned             string
 	Unpinned           string
 	LegendPinned       string
@@ -385,6 +394,15 @@ var english = Strings{
 	HelpGoToTab:        "go to tab",
 	NextBlocked:        "blocked",
 	HelpPin:            "pin to the top",
+	HelpSelect:         "select for the agent",
+	HelpHandOff:        "hand to agent",
+	HelpCopyPrompt:     "copy agent prompt",
+	IssueNoSelect:      "an issue cannot be selected",
+	NothingToHandOff:   "no dependency updates here · m selects any pull request",
+	CopiedPrompt:       "agent prompt copied (pull requests: %d)",
+	AgentFailed:        "%s could not be started · A copies the prompt",
+	SelectedCount:      "%d selected",
+	LegendSelected:     "selected",
 	Pinned:             "pinned to the top",
 	Unpinned:           "unpinned",
 	LegendPinned:       "pinned",
@@ -568,6 +586,15 @@ var japanese = Strings{
 	HelpGoToTab:        "タブへ移動",
 	NextBlocked:        "ルール待ち",
 	HelpPin:            "上に固定",
+	HelpSelect:         "エージェント用に選択",
+	HelpHandOff:        "エージェントに渡す",
+	HelpCopyPrompt:     "依頼文をコピー",
+	IssueNoSelect:      "イシューは選べないよ",
+	NothingToHandOff:   "依存更新の PR が無いよ · m で選べる",
+	CopiedPrompt:       "依頼文をコピーしたよ (PR %d 件)",
+	AgentFailed:        "%s を起動できなかった · A で依頼文をコピー",
+	SelectedCount:      "選択 %d",
+	LegendSelected:     "選択中",
 	Pinned:             "上に固定したよ",
 	Unpinned:           "固定を外したよ",
 	LegendPinned:       "固定",

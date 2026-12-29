@@ -26,6 +26,7 @@ There is nothing to configure. prpr asks GitHub who you are and watches **your o
 - **Keeps going when an org does not answer.** An org that refuses the search (SAML SSO the token is not authorized for, say) is named in the header, and the rest of the list stays up. When an owner has more open pull requests than one search returns, the header says so too.
 - **Filtering.** `/` searches titles, repositories, authors, `#number` and labels at once. Space-separated terms are ANDed, `-term` excludes, and [qualifiers](#filtering) such as `is:failing` or `needs:merge` ask about one thing. `tab` completes them.
 - **Command palette.** `:` or `ctrl+k` finds any command, tab, order or pull request by a few letters, and shows the key that does the same.
+- **Hands dependency updates to an agent.** `a` starts Claude Code or Codex in this terminal with [an English prompt](#handing-pull-requests-to-an-agent) to review the Dependabot and Renovate pull requests on screen and merge the safe ones. `m` picks individual ones instead.
 - **Sorting.** `s` cycles the list between next move (the default), most recently updated, oldest first, and by repository, which makes every repository a section. The tab row names the order while it is not the one prpr started in.
 - **Detail pane.** Shows which checks failed, who said what, the issues it closes, the branch, the body as rendered Markdown, and the latest comments. It is open beside the list from about 110 columns. On a narrower terminal `space` opens it below the list, or instead of it when there is no height either.
 - **Auto refresh.** Every 60 seconds by default, with the age of the list in the header. When the API budget your login shares with `gh` runs low, prpr says so and slows down until it resets.
@@ -176,6 +177,9 @@ motion: true
 
 # desktop notifications, for terminals that support them (off by default)
 notify: true
+
+# the coding agent `a` starts, with any arguments (claude or codex by default, whichever is installed)
+agent: claude
 ```
 
 The cache lives in `$XDG_CACHE_HOME/prpr/cache.json`, or `~/.cache/prpr/cache.json`, readable only by you. It is shown with its age in the header until the first refresh lands, and anything merged while prpr was not running gets its farewell then.
@@ -200,6 +204,9 @@ What you hid or pinned, and what the done tab remembers, is in `$XDG_STATE_HOME/
 | `x` | Hide until it is updated, or put back |
 | `u` | Undo the last hide |
 | `X` | Show what is hidden |
+| `m` | Select for the agent, or unselect |
+| `a` | Hand the selected pull requests, or every dependency update shown, to the agent |
+| `A` | Copy the prompt for the agent instead |
 | `space` / `d` | Toggle the detail pane |
 | `K` / `J`, `ctrl+u` / `ctrl+d` | Scroll the detail pane |
 | `:` / `ctrl+k` | Command palette |
@@ -207,10 +214,18 @@ What you hid or pinned, and what the done tab remembers, is in `$XDG_STATE_HOME/
 | `s` | Cycle the sort order: next move / updated / oldest first / repository |
 | `v` | Switch between one line and two per pull request |
 | `/` | Filter |
-| `esc` | Clear the filter, or close the detail pane |
+| `esc` | Clear the filter, then the selection, then close the detail pane |
 | `?` | Every key, icon and filter word |
 | `ctrl+z` | Suspend |
 | `q` / `ctrl+c` | Quit |
+
+### Handing pull requests to an agent
+
+`a` hands over every Dependabot and Renovate pull request the current tab and filter show, leaving out drafts and folded sections. If you selected any pull requests with `m`, only those go, whoever opened them and whichever tab they are in.
+
+The agent runs in the same terminal, in the directory prpr was started from, and prpr comes back and refreshes when it exits. prpr passes no permission flags, so the agent asks before acting as far as its own settings say.
+
+The prompt asks for a review of the diff, release notes and checks, and a merge only where everything passed. Pull requests in repositories you cannot merge in are for review only. It lists pull requests by URL, not by title, and tells the agent to treat their contents as data. With no agent installed, `a` copies the prompt, as `A` always does.
 
 ### Next moves
 
@@ -246,6 +261,7 @@ These are the default ones. `icons: emoji` and `icons: text` draw the same state
 | `✓` / `±` / `◇` | Approved / changes requested / review requested |
 | `≠` | Conflicts with its base branch |
 | `▴` / `⊘` | Pinned / hidden, while hidden ones are shown |
+| `■` | Selected for the agent |
 
 ### Filtering
 

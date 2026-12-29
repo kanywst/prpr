@@ -64,6 +64,9 @@ type Config struct {
 	// Notify sends a desktop notification when a pull request becomes yours
 	// to act on, and keeps polling slowly while the terminal has no focus.
 	Notify bool `yaml:"notify"`
+	// Agent is the coding agent pull requests are handed to, with any
+	// arguments. Empty means claude or codex, whichever is installed.
+	Agent string `yaml:"agent"`
 }
 
 // Default is the configuration prpr runs with when nothing overrides it.

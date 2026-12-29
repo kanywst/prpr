@@ -32,7 +32,7 @@ func (m Model) commands() []entry {
 	k := m.keys
 	var out []entry
 	for _, b := range []key.Binding{
-		k.Open, k.Checks, k.Copy, k.CopyBranch, k.Pin, k.Hide, k.Undo, k.Detail,
+		k.Open, k.Checks, k.Copy, k.CopyBranch, k.Select, k.HandOff, k.CopyPrompt, k.Pin, k.Hide, k.Undo, k.Detail,
 		k.Filter, k.Refresh, k.Density, k.ShowHidden, k.Fold, k.NextGroup, k.PrevGroup,
 		k.Help, k.Suspend, k.Quit,
 	} {
