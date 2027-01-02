@@ -1,4 +1,4 @@
-<img src="assets/logo.svg" alt="prpr logo: a bored black frog with its red tongue around a rolled-up sheet of paper" width="160">
+<img src="assets/logo.svg" alt="prpr logo: a bored black frog with its red tongue around a rolled-up sheet of paper" width="150" align="right">
 
 # prpr
 
